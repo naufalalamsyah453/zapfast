@@ -30,6 +30,7 @@ pub mod rail;
 pub mod settings;
 pub mod status;
 pub mod update;
+mod viewfinder;
 mod voice_bar;
 pub mod widgets;
 
@@ -136,6 +137,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     call::show(app, ctx);
     call::pip(app, ctx);
     image_editor::show(app, ctx);
+    viewfinder::show(app, ctx);
     overlay::finish(ctx);
     drop_target(app, ctx);
     toasts(app, ctx);
