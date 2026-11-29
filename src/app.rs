@@ -4488,6 +4488,7 @@ impl App {
                 gate,
                 chat,
                 name,
+                sticker,
                 percent,
                 seconds_left,
             } => match self.uploads.iter_mut().find(|upload| upload.id == id) {
@@ -4502,6 +4503,7 @@ impl App {
                     gate,
                     chat,
                     name,
+                    sticker,
                     percent,
                     seconds_left,
                 }),
@@ -17223,6 +17225,7 @@ mod tests {
                 gate: crate::model::UploadGate::default(),
                 chat: chat.clone(),
                 name: "a.pdf".into(),
+                sticker: None,
                 percent: 0,
                 seconds_left: None,
             },
@@ -17231,6 +17234,7 @@ mod tests {
                 gate: crate::model::UploadGate::default(),
                 chat: chat.clone(),
                 name: "a.pdf".into(),
+                sticker: None,
                 percent: 55,
                 seconds_left: Some(12),
             },
@@ -17284,6 +17288,7 @@ mod tests {
             gate: gate.clone(),
             chat: "1@s.whatsapp.net".into(),
             name: "a.pdf".into(),
+            sticker: None,
             percent,
             seconds_left: None,
         };
@@ -17315,6 +17320,7 @@ mod tests {
                 gate: gate.clone(),
                 chat: "1@s.whatsapp.net".into(),
                 name: "a.pdf".into(),
+                sticker: None,
                 percent: 0,
                 seconds_left: None,
             })

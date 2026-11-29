@@ -3629,6 +3629,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     id: 1,
                     chat: chat.into(),
                     name: "Quarterly report.pdf".into(),
+                    sticker: None,
                     percent: 62,
                     seconds_left: Some(18),
                 });
@@ -12272,6 +12273,7 @@ mod tests {
             gate: gate.clone(),
             chat: own.clone(),
             name: "report.pdf".into(),
+            sticker: None,
             percent: 40,
             seconds_left: Some(75),
         });
@@ -12318,6 +12320,49 @@ mod tests {
         render(&mut app, &ctx);
         assert!(app.uploads.is_empty(), "the X takes the strip away");
         assert!(gate.is_cancelled(), "the X stops it");
+    }
+
+    /// A sticker going out is named as one, with no percent: it would read
+    /// as done while the answer is still awaited.
+    #[test]
+    fn a_sticker_going_out_shows_a_strip_without_a_percent() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let own = SAMPLES[0].id.to_owned();
+        app.actions
+            .push(crate::model::Action::OpenChat(own.clone()));
+        render(&mut app, &ctx);
+        app.uploads.push(crate::model::Upload {
+            id: 1,
+            gate: crate::model::UploadGate::default(),
+            chat: own,
+            name: String::new(),
+            sticker: Some("synthetic-sticker.webp".into()),
+            percent: 100,
+            seconds_left: None,
+        });
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.frame_ui(ui),
+        );
+        output.textures_delta.clear();
+        let tree = output.platform_output.accesskit_update.unwrap();
+        let labels: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| node.label().or_else(|| node.value()))
+            .collect();
+        assert!(labels.contains(&"Sending Sticker"), "{labels:?}");
+        assert!(labels.contains(&"Cancel sending Sticker"), "{labels:?}");
+        assert!(!labels.contains(&"100%"), "{labels:?}");
     }
 
     #[test]

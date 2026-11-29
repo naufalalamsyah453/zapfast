@@ -2395,7 +2395,9 @@ fn upload_strips(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     let cancel = crate::i18n::gettext(app.locale, "Cancel sending {name}");
     let mut cancelled = None;
     for upload in app.uploads.iter().filter(|upload| upload.chat == chat) {
-        let name = if upload.name.is_empty() {
+        let name = if upload.sticker.is_some() {
+            crate::i18n::gettext(app.locale, "Sticker").into_owned()
+        } else if upload.name.is_empty() {
             crate::i18n::gettext(app.locale, "Photo").into_owned()
         } else {
             upload.name.clone()
@@ -2403,6 +2405,9 @@ fn upload_strips(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         let label = crate::i18n::gettext(app.locale, "Sending {name}").replace("{name}", &name);
         let cancel = cancel.replace("{name}", &name);
         let amount = match upload.seconds_left {
+            // A sticker is read in one go, then waits for the answer: a
+            // percent would say it is done while it is not.
+            _ if upload.sticker.is_some() => String::new(),
             Some(seconds) => format!(
                 "{}% · {}",
                 upload.percent,
@@ -2412,7 +2417,8 @@ fn upload_strips(app: &mut App, ui: &mut egui::Ui, chat: &str) {
             None => format!("{}%", upload.percent),
         };
         // Before it is prepared nothing has gone, and how long that takes is unknown.
-        let fraction = (upload.percent > 0).then(|| f32::from(upload.percent) / 100.0);
+        let fraction = (upload.percent > 0 && upload.sticker.is_none())
+            .then(|| f32::from(upload.percent) / 100.0);
         let _strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -2440,6 +2446,11 @@ fn upload_strips(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                         palette.secondary,
                     );
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        if let Some(path) = &upload.sticker {
+                            let (rect, _) =
+                                ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+                            super::picker::sticker_thumbnail(ui, &palette, path, rect);
+                        }
                         theme::text(ui, &label, theme::semibold(12.5), palette.text);
                     });
                 });

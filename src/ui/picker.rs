@@ -1339,10 +1339,19 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
         .filter(|pack| pack.local)
         .cloned()
         .collect();
+    // Stickers on their way to the open chat, marked on their tiles: the
+    // picker covers the strip above the composer.
+    let sending: Vec<PathBuf> = app
+        .uploads
+        .iter()
+        .filter(|upload| app.open_chat.as_deref() == Some(upload.chat.as_str()))
+        .filter_map(|upload| upload.sticker.clone())
+        .collect();
     let grid = GridContext {
         locale,
         animate: app.window_focused,
         local: &local,
+        sending: &sending,
     };
     let mut choices = StickerChoices::default();
     let mut delete_pack = None;
@@ -1697,6 +1706,12 @@ pub fn first_tile_id() -> egui::Id {
     egui::Id::new("first-sticker-tile")
 }
 
+/// The last tile drawn as being sent, so tests can see which one it was.
+#[cfg(test)]
+fn sending_tile_id() -> egui::Id {
+    egui::Id::new("sending-sticker-tile")
+}
+
 /// What every sticker grid in the tab shares.
 struct GridContext<'a> {
     locale: crate::i18n::Locale,
@@ -1704,6 +1719,8 @@ struct GridContext<'a> {
     animate: bool,
     /// Local packs a sticker can be filed into.
     local: &'a [StickerPack],
+    /// Stickers being sent to the open chat.
+    sending: &'a [PathBuf],
 }
 
 /// Sticker tiles. Click sends; right-click saves, removes, or files the tile
@@ -1740,6 +1757,12 @@ fn sticker_grid(
                         .data_mut(|data| data.insert_temp(first_tile_id(), rect));
                 }
                 paint_tile(ui, palette, path, rect, response.hovered(), animate);
+                if grid.sending.contains(path) {
+                    paint_sending(ui, palette, rect);
+                    #[cfg(test)]
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(sending_tile_id(), path.clone()));
+                }
                 egui::Popup::context_menu(&response)
                     .width(menu_width)
                     .frame(widgets::menu_frame(palette))
@@ -1786,6 +1809,18 @@ fn sticker_grid(
             }
         });
     }
+}
+
+/// Veils a tile and turns a spinner over it while its sticker goes out.
+fn paint_sending(ui: &egui::Ui, palette: &Palette, rect: Rect) {
+    ui.painter()
+        .rect_filled(rect, 8.0, palette.overlay.gamma_multiply(0.6));
+    theme::paint_spinner(ui, rect, 28.0, palette.accent);
+}
+
+/// A still picture of a sticker, for the strip of one going out.
+pub fn sticker_thumbnail(ui: &mut egui::Ui, palette: &Palette, path: &Path, rect: Rect) {
+    paint_tile(ui, palette, path, rect, false, false);
 }
 
 /// Draws one sticker tile. Only visible animated stickers decode, and they
@@ -2175,6 +2210,37 @@ mod pack_tests {
                 })),
             "the trash button asks before removing the pack"
         );
+    }
+
+    #[test]
+    fn a_sticker_going_out_is_marked_for_the_open_chat_only() {
+        let directory = tempfile::tempdir().expect("creates a temporary directory");
+        let (mut app, _events) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        let sticker = directory.path().join("duck.webp");
+        std::fs::write(&sticker, b"RIFF0000WEBP").expect("writes");
+        app.stickers = vec![sticker.clone()];
+        app.open_chat = Some("1@s.whatsapp.net".into());
+        app.uploads.push(crate::model::Upload {
+            id: 1,
+            gate: crate::model::UploadGate::default(),
+            chat: "2@s.whatsapp.net".into(),
+            name: String::new(),
+            sticker: Some(sticker.clone()),
+            percent: 0,
+            seconds_left: None,
+        });
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let marked =
+            |ctx: &egui::Context| ctx.data(|data| data.get_temp::<PathBuf>(sending_tile_id()));
+        frame(&mut app, &ctx, Vec::new());
+        assert_eq!(marked(&ctx), None, "another chat's send marks nothing");
+        app.uploads[0].chat = "1@s.whatsapp.net".into();
+        frame(&mut app, &ctx, Vec::new());
+        assert_eq!(marked(&ctx), Some(sticker));
     }
 
     #[test]
