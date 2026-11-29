@@ -189,10 +189,10 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
         title_strip(app, ui);
     }
     if !narrow(ui.ctx()) && !crowded {
-        rail::show(app, ui, !full_list);
-        if full_list {
-            chats::show(app, ui);
-        }
+        // The rail takes in the chats' avatars once the list has slid away.
+        let open = chats::slide(app, ui.ctx(), full_list);
+        rail::show(app, ui, !full_list && open == 0.0);
+        chats::show(app, ui, full_list);
     }
     let search_overlay = pane::show(app, ui);
     let info_overlay = info::show(app, ui);

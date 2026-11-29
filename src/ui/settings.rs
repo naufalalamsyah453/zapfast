@@ -413,6 +413,21 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
     appearance.row(translated(locale, "Language"), "", language_picker);
+    appearance.toggle(
+        translated(locale, "Animate the chat list"),
+        keyed(translated(
+            locale,
+            "Slide the chat list when Ctrl+B hides or shows it.",
+        )),
+        |settings| &mut settings.sidebar_animation,
+    );
+    if app.settings.sidebar_animation {
+        appearance.row(
+            translated(locale, "Animation length"),
+            translated(locale, "How long the chat list takes to slide."),
+            sidebar_animation_length,
+        );
+    }
     // macOS keeps its own traffic lights over ZapFast's headers.
     if cfg!(any(windows, target_os = "linux")) {
         appearance.row(
@@ -993,6 +1008,25 @@ fn app_lock_rows(app: &App, privacy: &mut Section) {
             },
         );
     }
+}
+
+/// The menu of slide lengths for the chat list.
+fn sidebar_animation_length(ui: &mut egui::Ui, app: &mut App) {
+    let palette = app.palette;
+    let label = |ms: u32| format!("{ms} ms");
+    let selected = app.settings.sidebar_animation_ms;
+    let response = egui::ComboBox::from_id_salt("sidebar_animation_ms")
+        .selected_text(label(selected))
+        .width(200.0_f32.min(ui.available_width()))
+        .show_ui(ui, |ui| {
+            for ms in crate::settings::SIDEBAR_ANIMATION_MS {
+                if theme_option(ui, &palette, &label(ms), ms == selected) {
+                    app.settings.sidebar_animation_ms = ms;
+                    app.actions.push(Action::SettingsChanged);
+                }
+            }
+        });
+    theme::reveal_focus(&response.response);
 }
 
 /// The password form under the app lock row. Its fields belong to the view;
