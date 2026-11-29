@@ -404,6 +404,9 @@ pub enum NotificationSound {
     Custom(std::path::PathBuf),
 }
 
+/// The slide lengths Settings offers, in milliseconds.
+pub const SIDEBAR_ANIMATION_MS: [u32; 6] = [100, 150, 200, 300, 450, 600];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -470,6 +473,10 @@ pub struct Settings {
     /// The hint bar under the composer, hidden with its × and shown again
     /// from the Keyboard shortcuts dialog.
     pub show_shortcut_hints: bool,
+    /// Slide the chat list when it is shown or hidden.
+    pub sidebar_animation: bool,
+    /// How long that slide takes, in milliseconds.
+    pub sidebar_animation_ms: u32,
     /// Recently used emoji, newest first.
     pub recent_emoji: Vec<String>,
     /// Emoji reaction usage on this device, most-used first (recent breaks ties).
@@ -576,6 +583,8 @@ impl Default for Settings {
             wallpaper_image: None,
             last_chat: None,
             show_shortcut_hints: true,
+            sidebar_animation: true,
+            sidebar_animation_ms: 200,
             recent_emoji: Vec::new(),
             reaction_emoji: Vec::new(),
             giphy_key: String::new(),
@@ -624,6 +633,16 @@ pub const BUILT_IN_GIPHY_KEY: Option<&str> = match option_env!("ZAPFAST_GIPHY_KE
 };
 
 impl Settings {
+    /// How long the chat list takes to slide, in seconds; zero with the
+    /// animation off. A value edited by hand stays within one second.
+    pub fn sidebar_slide_secs(&self) -> f32 {
+        if self.sidebar_animation {
+            self.sidebar_animation_ms.min(1000) as f32 / 1000.0
+        } else {
+            0.0
+        }
+    }
+
     pub fn wallpaper_color_for(&self, dark: bool) -> WallpaperColor {
         if dark {
             self.dark_wallpaper_color
@@ -972,6 +991,16 @@ impl AccountRoster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chat_list_slides_for_the_chosen_length_unless_turned_off() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.sidebar_slide_secs(), 0.2);
+        settings.sidebar_animation_ms = 600_000;
+        assert_eq!(settings.sidebar_slide_secs(), 1.0);
+        settings.sidebar_animation = false;
+        assert_eq!(settings.sidebar_slide_secs(), 0.0);
+    }
 
     #[test]
     fn theme_defaults_to_follow_system_for_new_and_missing_settings() {

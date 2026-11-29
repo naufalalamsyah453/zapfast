@@ -11,11 +11,38 @@ use super::focus::{Stop, TabStop};
 use super::labels;
 use super::widgets;
 
-pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    search_keyboard(app, ui);
+const PANEL: &str = "chats";
+
+/// Runs `draw` with the animation time the list slides by. egui times a
+/// panel's slide by the context's style, so it applies to this call alone.
+fn at_slide_speed<R>(
+    app: &mut App,
+    ctx: &egui::Context,
+    draw: impl FnOnce(&mut App, f32) -> R,
+) -> R {
+    let usual = ctx.global_style().animation_time;
+    let slide = app.settings.sidebar_slide_secs();
+    ctx.all_styles_mut(|style| style.animation_time = slide);
+    let result = draw(app, usual);
+    ctx.all_styles_mut(|style| style.animation_time = usual);
+    result
+}
+
+/// How far the list panel has slid open, from 0 (hidden) to 1.
+pub fn slide(app: &mut App, ctx: &egui::Context, open: bool) -> f32 {
+    let id = egui::Id::new(PANEL).with("animation");
+    at_slide_speed(app, ctx, |_, _| ctx.animate_bool_responsive(id, open))
+}
+
+/// The list panel beside the rail, sliding while `open` changes.
+pub fn show(app: &mut App, ui: &mut egui::Ui, open: bool) {
+    if open {
+        search_keyboard(app, ui);
+    }
     let palette = app.palette;
-    let panel = egui::Panel::left("chats")
+    let panel = egui::Panel::left(PANEL)
         .resizable(true)
+        .drag_to_open(false)
         .default_size(app.settings.sidebar_width)
         .size_range(260.0..=520.0)
         .show_separator_line(false)
@@ -24,12 +51,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .fill(palette.sidebar())
                 .inner_margin(Margin::ZERO),
         );
-    let response = panel.show(ui, |ui| {
-        header(app, ui);
-        body(app, ui);
+    // Only ZapFast's own controls hide the list: a drag past its narrowest
+    // width still stops there.
+    let mut expanded = open;
+    let ctx = ui.ctx().clone();
+    let response = at_slide_speed(app, &ctx, |app, usual| {
+        panel.show_collapsible(ui, &mut expanded, |ui| {
+            // The list's own widgets keep their usual speed.
+            ui.ctx()
+                .all_styles_mut(|style| style.animation_time = usual);
+            header(app, ui);
+            body(app, ui);
+        })
     });
+    let Some(response) = response else {
+        return;
+    };
     let width = response.response.rect.width();
-    if (width - app.settings.sidebar_width).abs() > 1.0 {
+    if open && (width - app.settings.sidebar_width).abs() > 1.0 {
         app.settings.sidebar_width = width;
         app.actions.push(Action::SettingsChanged);
     }
@@ -3183,7 +3222,7 @@ mod tests {
                     if collapsed {
                         super::super::rail::show(app, ui, true);
                     } else {
-                        show(app, ui);
+                        show(app, ui, true);
                     }
                 },
             );
