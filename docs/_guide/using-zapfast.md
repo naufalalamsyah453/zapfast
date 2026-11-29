@@ -128,16 +128,6 @@ offered only when every selected message can still be revoked. The
 confirmation shows how many messages it deletes, and each is deleted as it
 would be on its own.
 
-**Development builds** can keep what other people delete for everyone. With
-**Settings > Privacy > Keep deleted messages** on, as it is until you turn it
-off, such a message keeps its text and media on this computer and shows a cross
-beside its time. It no longer takes replies, reactions or forwards. Your phone
-and the other people still delete it. A deletion you make, on any of your
-devices, removes the message as usual. ZapFast can only keep a message it had
-already received: one deleted before it reached this computer cannot be
-recovered. Turning the setting off keeps what was already kept; use **Delete
-for me** to remove it.
-
 **Delete chat** and **Clear chat** already sync in 0.19.0, as described under
 [Chats](#chats).
 
