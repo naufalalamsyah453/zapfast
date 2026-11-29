@@ -50,6 +50,14 @@ fn zoned(unix_seconds: i64) -> Option<Zoned> {
     Some(timestamp.to_zoned(zone()))
 }
 
+/// A local date and time fit for a file name, such as `20260131-235959`.
+pub fn file_stamp(unix_seconds: i64) -> String {
+    zoned(unix_seconds).map_or_else(
+        || unix_seconds.to_string(),
+        |when| when.strftime("%Y%m%d-%H%M%S").to_string(),
+    )
+}
+
 /// Today's local date.
 pub fn today() -> Date {
     #[cfg(test)]

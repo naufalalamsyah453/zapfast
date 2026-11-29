@@ -3042,6 +3042,11 @@ pub enum Action {
         include_media: bool,
     },
     CancelChatExport,
+    /// Saves the first picture of a downloaded video where the reader chooses.
+    SaveVideoThumbnail {
+        path: PathBuf,
+        name: String,
+    },
     SaveAttachmentAs {
         path: PathBuf,
         name: String,

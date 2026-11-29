@@ -558,14 +558,28 @@ fn ring(
         };
         let start = -std::f32::consts::FRAC_PI_2 + part as f32 * span + gap;
         let end = start + span - 2.0 * gap;
-        let points = (0..=16)
-            .map(|step| center + Vec2::angled(start + (end - start) * step as f32 / 16.0) * radius)
-            .collect();
-        ui.painter().add(egui::Shape::line(
-            points,
-            Stroke::new(2.5, if part < unseen { accent } else { seen }),
-        ));
+        let stroke = Stroke::new(2.5, if part < unseen { accent } else { seen });
+        if count == 1 {
+            ui.painter().circle_stroke(center, radius, stroke);
+        } else {
+            let points = arc(center, radius, start, end);
+            ui.painter().add(egui::Shape::line(points, stroke));
+        }
     }
+}
+
+/// How many straight pieces a whole ring is drawn with: enough that its
+/// arcs read as round.
+const RING_PIECES: f32 = 96.0;
+
+/// The points of a ring segment from the angle `start` to `end`.
+fn arc(center: egui::Pos2, radius: f32, start: f32, end: f32) -> Vec<egui::Pos2> {
+    let pieces = ((end - start) / std::f32::consts::TAU * RING_PIECES)
+        .ceil()
+        .max(4.0);
+    (0..=pieces as usize)
+        .map(|step| center + Vec2::angled(start + (end - start) * step as f32 / pieces) * radius)
+        .collect()
 }
 
 fn button(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
@@ -604,6 +618,57 @@ fn start_button(
         response
     })
     .inner
+}
+
+/// The menu entries that save a status to this computer. They wait for the
+/// media to arrive.
+fn downloads(app: &mut App, ui: &mut egui::Ui, item: &Item) {
+    let locale = app.locale;
+    let (label, extension) = match &item.content {
+        Content::Image { .. } => (gettext(locale, "Download"), "jpg"),
+        Content::Video { .. } => (gettext(locale, "Download video"), "mp4"),
+        Content::Audio { .. } => (gettext(locale, "Download"), "ogg"),
+        _ => return,
+    };
+    let path = item.content.media().and_then(|media| media.path.clone());
+    let name = format!(
+        "whatsapp-status-{}",
+        crate::util::file_stamp(item.timestamp)
+    );
+    let waiting = gettext(locale, "Available once the status has loaded");
+    if ui
+        .add_enabled(path.is_some(), egui::Button::new(label))
+        .on_disabled_hover_text(waiting.clone())
+        .clicked()
+        && let Some(path) = &path
+    {
+        let extension = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or(extension);
+        app.actions.push(Action::SaveAttachmentAs {
+            path: path.clone(),
+            name: format!("{name}.{extension}"),
+        });
+        ui.close();
+    }
+    if matches!(item.content, Content::Video { .. })
+        && ui
+            .add_enabled(
+                path.is_some(),
+                egui::Button::new(gettext(locale, "Download thumbnail")),
+            )
+            .on_disabled_hover_text(waiting)
+            .clicked()
+        && let Some(path) = path
+    {
+        app.actions.push(Action::SaveVideoThumbnail {
+            path,
+            name: format!("{name}.jpg"),
+        });
+        ui.close();
+    }
+    ui.separator();
 }
 
 fn viewer(app: &mut App, ui: &mut egui::Ui, item: &Item) {
@@ -746,6 +811,7 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, item: &Item) {
                                 &gettext(locale, "More options"),
                             );
                             egui::Popup::menu(&more).show(|ui| {
+                                downloads(app, ui, item);
                                 if app.is_own_status(item) {
                                     let available = app.status_deletable.contains(&item.id)
                                         && app.status_delete_pending.is_none();
@@ -1255,8 +1321,8 @@ fn content(app: &mut App, ui: &mut egui::Ui, item: &Item, story: Rect) {
                         },
                     );
                 } else {
-                    ui.centered_and_justified(|ui| {
-                        ui.spinner();
+                    in_the_middle(ui, story, |ui| {
+                        ui.add(egui::Spinner::new().color(Color32::WHITE));
                     });
                 }
             }
@@ -1272,11 +1338,11 @@ fn content(app: &mut App, ui: &mut egui::Ui, item: &Item, story: Rect) {
             _ => {}
         }
     } else {
-        ui.centered_and_justified(|ui| {
-            ui.vertical_centered(|ui| match &media.state {
+        in_the_middle(ui, story, |ui| {
+            match &media.state {
                 // Idle is a download about to start, not a failure.
                 MediaState::Idle | MediaState::Downloading => {
-                    ui.spinner();
+                    ui.add(egui::Spinner::new().color(Color32::WHITE));
                     ui.label(
                         RichText::new(gettext(locale, "Loading status…")).color(Color32::WHITE),
                     );
@@ -1294,7 +1360,35 @@ fn content(app: &mut App, ui: &mut egui::Ui, item: &Item, story: Rect) {
                         });
                     }
                 }
-            });
+            }
         });
+    }
+}
+
+/// Draws `contents` in a column at the centre of the story. A column in the
+/// whole story would start at its top, under the progress bars and name.
+fn in_the_middle(ui: &mut egui::Ui, story: Rect, contents: impl FnOnce(&mut egui::Ui)) {
+    let middle = Rect::from_center_size(story.center(), vec2(story.width() - 32.0, 80.0));
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(middle)
+            .layout(Layout::top_down(Align::Center)),
+        contents,
+    );
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+
+    #[test]
+    fn ring_segments_are_drawn_finely_enough_to_read_as_round() {
+        let half = arc(egui::Pos2::ZERO, 25.0, 0.0, std::f32::consts::PI);
+        assert!(half.len() > 40);
+        assert!(
+            half.iter()
+                .all(|point| (point.to_vec2().length() - 25.0).abs() < 0.01)
+        );
+        assert!(arc(egui::Pos2::ZERO, 25.0, 0.0, 0.01).len() >= 5);
     }
 }
