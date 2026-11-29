@@ -1167,7 +1167,7 @@ impl Worker {
                 if bytes.is_empty() || bytes.len() as u64 > MEDIA_LIMIT {
                     return Err("The sticker exceeds the media limit".into());
                 }
-                let mut prepared = prepare_sticker(&client, bytes).await?;
+                let mut prepared = prepare_sticker(&client, bytes, None).await?;
                 let shown = attach_quote(&mut prepared.message, Some((context, shown)))?;
                 let (mut row, raw) =
                     file_outbound(&client, &sender, &me, &dir, prepared, None, Vec::new()).await?;
