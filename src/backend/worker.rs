@@ -8172,6 +8172,48 @@ impl Worker {
                     }
                 });
             }
+            Command::SaveVideoThumbnail { source, name } => {
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                tokio::task::spawn_blocking(move || {
+                    // Read before asking where to save: a status can expire,
+                    // and its file with it, while the dialog is open.
+                    let picture = match video_thumbnail(&source) {
+                        Ok(picture) => picture,
+                        Err(error) => {
+                            let _ = events
+                                .send(Event::Error(format!("Could not make a thumbnail: {error}")));
+                            waker.wake();
+                            return;
+                        }
+                    };
+                    let mut dialog = rfd::FileDialog::new()
+                        .set_title("Save thumbnail")
+                        .set_file_name(&name);
+                    if let Some(downloads) = directories::UserDirs::new()
+                        .and_then(|dirs| dirs.download_dir().map(Path::to_path_buf))
+                    {
+                        dialog = dialog.set_directory(downloads);
+                    }
+                    let Some(target) = dialog.save_file() else {
+                        return;
+                    };
+                    let event = match std::fs::write(&target, picture) {
+                        Ok(()) => Event::Info(format!(
+                            "Saved {}",
+                            target.file_name().map_or_else(
+                                || name.clone(),
+                                |name| name.to_string_lossy().into_owned()
+                            )
+                        )),
+                        Err(error) => {
+                            Event::Error(format!("Could not save the thumbnail: {error}"))
+                        }
+                    };
+                    let _ = events.send(event);
+                    waker.wake();
+                });
+            }
             Command::SaveAttachmentAs { source, name } => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
@@ -12796,6 +12838,26 @@ fn safe_extension(extension: &str) -> String {
         return "bin".to_owned();
     }
     extension.to_ascii_lowercase()
+}
+/// The first picture of the video at `path`, as a JPEG.
+fn video_thumbnail(path: &Path) -> Result<Vec<u8>, String> {
+    let picture = crate::video::first_frame(path)?;
+    let [width, height] = picture.size;
+    let rgb: Vec<u8> = picture
+        .pixels
+        .iter()
+        .flat_map(|pixel| [pixel.r(), pixel.g(), pixel.b()])
+        .collect();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+        .encode(
+            &rgb,
+            width as u32,
+            height as u32,
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(jpeg)
 }
 
 fn extension_for(mime: &str, file_name: Option<&str>) -> String {
@@ -21710,6 +21772,18 @@ mod receipt_tests {
         let row = worker.archive.message(PEER, "kept").unwrap().unwrap();
         assert_eq!(row.content, Content::text("Original fixture"));
         assert!(row.withdrawn);
+    }
+
+    #[test]
+    fn a_video_thumbnail_is_its_first_picture_as_a_jpeg() {
+        let sample = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/video/sample.mp4"
+        ));
+        let jpeg = video_thumbnail(sample).unwrap();
+        let picture = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg);
+        assert!(picture.unwrap().width() > 0);
+        assert!(video_thumbnail(Path::new("no-such-video.mp4")).is_err());
     }
 
     #[test]

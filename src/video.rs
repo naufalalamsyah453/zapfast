@@ -1080,6 +1080,21 @@ fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiv
     receiver
 }
 
+/// The first picture of the video at `path`, no larger than the expanded
+/// player draws it. Blocks until it is decoded, so call it off the interface
+/// thread.
+pub(crate) fn first_frame(path: &Path) -> Result<ColorImage, String> {
+    let frames = spawn_decoder(path, Duration::ZERO, EXPANDED_SIDE, Waker::default());
+    loop {
+        match frames.recv() {
+            Ok(Delivery::Length(_)) => {}
+            Ok(Delivery::Frame(_, picture)) => return Ok(picture),
+            Ok(Delivery::Unsupported(reason)) => return Err(reason),
+            Ok(Delivery::End) | Err(_) => return Err("the video has no picture".to_owned()),
+        }
+    }
+}
+
 /// A video's frames in order, decoded a few ahead on their own thread, for
 /// the demo's call tiles. Waits for the decoder when it is behind, so a
 /// frame-by-frame capture always gets the picture its time asks for.

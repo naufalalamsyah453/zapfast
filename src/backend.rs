@@ -789,6 +789,11 @@ pub enum Command {
     /// The machine woke up from sleep: a link open across it can still look
     /// established while nothing arrives, so reconnect it now.
     Resumed,
+    /// Saves the first picture of a downloaded video where the reader chooses.
+    SaveVideoThumbnail {
+        source: PathBuf,
+        name: String,
+    },
     /// Asks where to save a copy of an attachment, then copies it there.
     SaveAttachmentAs {
         source: std::path::PathBuf,

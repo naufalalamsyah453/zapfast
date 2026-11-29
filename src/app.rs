@@ -8813,6 +8813,10 @@ impl App {
                 }
             }
             Action::CancelChatExport => self.backend.send(Command::CancelChatExport),
+            Action::SaveVideoThumbnail { path, name } => {
+                self.backend
+                    .send(Command::SaveVideoThumbnail { source: path, name });
+            }
             Action::SaveAttachmentAs { path, name } => {
                 self.backend
                     .send(Command::SaveAttachmentAs { source: path, name });

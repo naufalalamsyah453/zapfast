@@ -610,6 +610,11 @@ connecting, so someone blocked since their update was saved never shows; your
 own updates show straight away. **More options > Hide updates from this contact** hides that contact's
 updates for this session; **Show hidden updates** restores them.
 
+**Saving.** **Development builds** save a status from the viewer's **More
+options** menu once it has loaded: **Download** for a photo or voice update,
+**Download video** or **Download thumbnail** for a video. The thumbnail is the
+video's first picture, as a JPEG.
+
 **Publishing.** Choose **My status**, the plus button, **Text status**, or
 **Photo and video**. Text updates support emoji, background colours and three
 font styles. Photos and MP4 videos support a caption and a preview. The editor
