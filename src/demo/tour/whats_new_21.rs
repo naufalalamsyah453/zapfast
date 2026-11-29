@@ -86,6 +86,7 @@ fn upload(app: &App, id: u64, name: &str, percent: u8, seconds_left: Option<u32>
         gate: UploadGate::default(),
         chat: super::super::SAMPLES[0].id.to_owned(),
         name: name.to_owned(),
+        sticker: None,
         percent,
         seconds_left,
     });

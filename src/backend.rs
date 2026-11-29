@@ -1526,6 +1526,8 @@ pub enum Event {
         gate: crate::model::UploadGate,
         chat: ChatId,
         name: String,
+        /// The picked file, when this is a sticker.
+        sticker: Option<PathBuf>,
         percent: u8,
         seconds_left: Option<u32>,
     },

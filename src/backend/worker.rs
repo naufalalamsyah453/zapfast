@@ -11758,6 +11758,17 @@ impl Worker {
         (self.send_turns.insert(chat.clone(), next), turn)
     }
 
+    /// A turn outside every chat's line: it can be cancelled, and is dropped
+    /// after a sign-out, but nothing waits for it.
+    fn free_turn(&self) -> SendTurn {
+        let (done, _) = oneshot::channel();
+        SendTurn {
+            done,
+            generation: self.privacy_generation,
+            gate: UploadGate::default(),
+        }
+    }
+
     /// Dispatches selected files with the first attachment carrying the caption and quote.
     fn send_files(
         &mut self,
@@ -11837,6 +11848,7 @@ impl Worker {
                 turn.gate.clone(),
                 chat.clone(),
                 name,
+                None,
             );
             tokio::spawn(async move {
                 let outcome = async {
@@ -11960,6 +11972,7 @@ impl Worker {
             turn.gate.clone(),
             chat.clone(),
             String::new(),
+            None,
         );
         tokio::spawn(async move {
             let outcome = async {
@@ -12132,12 +12145,26 @@ impl Worker {
         let commands = self.commands.clone();
         let dir = self.dirs.media_cache_dir();
         let me = self.me();
+        // A sticker does not wait behind the chat's attachments, so a large
+        // file going out never holds it back.
+        let turn = self.free_turn();
+        let uploading = Uploading::new(
+            self.events.clone(),
+            self.waker.clone(),
+            turn.gate.clone(),
+            chat.clone(),
+            String::new(),
+            Some(path.clone()),
+        );
         tokio::spawn(async move {
             let outcome = async {
                 let bytes = tokio::fs::read(&path)
                     .await
                     .map_err(|error| error.to_string())?;
-                let prepared = prepare_sticker(&client, bytes).await?;
+                let prepared = prepare_sticker(&client, bytes, Some(&uploading)).await?;
+                if uploading.cancelled() {
+                    return Err(UPLOAD_CANCELLED.to_owned());
+                }
                 quoted_outbound(&client, &chat, &me, &dir, prepared, None, Vec::new(), quote).await
             }
             .await;
@@ -12147,9 +12174,11 @@ impl Worker {
                         chat,
                         row: Box::new(row),
                         raw,
-                        turn: None,
+                        turn: Some(turn),
                     });
                 }
+                // Cancelled on purpose: nothing to tell.
+                Err(_) if uploading.cancelled() => {}
                 Err(error) => {
                     let _ = commands.send(Command::Sent {
                         chat,
@@ -13726,6 +13755,7 @@ impl Uploading {
         gate: UploadGate,
         chat: ChatId,
         name: String,
+        sticker: Option<PathBuf>,
     ) -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -13736,6 +13766,7 @@ impl Uploading {
                 gate: shown.clone(),
                 chat: chat.clone(),
                 name: name.clone(),
+                sticker: sticker.clone(),
                 percent,
                 seconds_left,
             }
@@ -14090,7 +14121,11 @@ async fn prepare_document(
 }
 
 /// Uploads a WebP sticker and builds its message without a library builder.
-async fn prepare_sticker(client: &Client, bytes: Vec<u8>) -> Result<Prepared, String> {
+async fn prepare_sticker(
+    client: &Client,
+    bytes: Vec<u8>,
+    uploading: Option<&Uploading>,
+) -> Result<Prepared, String> {
     let (animated, width, height) = tokio::task::spawn_blocking({
         let bytes = bytes.clone();
         move || {
@@ -14103,10 +14138,7 @@ async fn prepare_sticker(client: &Client, bytes: Vec<u8>) -> Result<Prepared, St
     })
     .await
     .map_err(|error| error.to_string())??;
-    let upload = client
-        .upload(bytes.clone(), MediaType::Sticker, UploadOptions::default())
-        .await
-        .map_err(|error| error.to_string())?;
+    let upload = upload_media(client, bytes.clone(), MediaType::Sticker, uploading).await?;
     let message = {
         let mut proto = wa::Message::default();
         proto.sticker_message = MessageField::some({
@@ -16062,6 +16094,7 @@ mod tests {
             gate.clone(),
             "1@s.whatsapp.net".into(),
             "a.pdf".into(),
+            None,
         );
         let source = Counted {
             data: Arc::new(b"abcd".to_vec()),
@@ -27196,6 +27229,51 @@ mod send_order_tests {
         assert!(other_waits.is_none(), "another chat does not wait");
         first.done.send(()).unwrap();
         assert!(second_waits.try_recv().is_ok());
+    }
+
+    /// A sticker takes no place in the chat's line: nothing waits for it, and
+    /// it still drops out when cancelled.
+    #[test]
+    fn a_sticker_stays_out_of_the_attachment_line() {
+        let (mut worker, _, _, _) = receipt_tests::worker();
+        let chat: ChatId = "1@s.whatsapp.net".into();
+        let (_, _file) = worker.send_turn(&chat);
+        let sticker = worker.free_turn();
+        let (next, _) = worker.send_turn(&chat);
+        let mut next = next.expect("the next file waits for the first file");
+        assert!(sticker.gate.cancel());
+        let row = crate::archive::tests::message(&chat, "sticker", 100, true);
+        worker.outbound(chat.clone(), row, Vec::new(), Some(sticker));
+        assert!(
+            matches!(next.try_recv(), Err(TryRecvError::Empty)),
+            "a sticker leaving does not move the line"
+        );
+        assert!(
+            worker.archive.message(&chat, "sticker").unwrap().is_none(),
+            "a cancelled sticker is never filed"
+        );
+    }
+
+    /// The window learns of a sticker going out before any of it is read.
+    #[test]
+    fn a_sticker_upload_reports_at_once_and_ends() {
+        let (sender, events) = std::sync::mpsc::channel();
+        let path = PathBuf::from("synthetic-sticker.webp");
+        let uploading = Uploading::new(
+            sender,
+            Waker::default(),
+            UploadGate::default(),
+            "1@s.whatsapp.net".into(),
+            String::new(),
+            Some(path.clone()),
+        );
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Event::UploadProgress { sticker: Some(sticker), percent: 0, .. })
+                if sticker == path
+        ));
+        drop(uploading);
+        assert!(matches!(events.try_recv(), Ok(Event::UploadEnded { .. })));
     }
 
     #[test]

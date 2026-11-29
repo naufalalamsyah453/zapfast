@@ -1995,13 +1995,16 @@ impl UploadGate {
 }
 
 /// A file going out, for the strip above its chat's composer. An empty name
-/// is a pasted picture.
+/// is a pasted picture, unless it is a sticker.
 #[derive(Clone, Debug)]
 pub struct Upload {
     pub id: u64,
     pub gate: UploadGate,
     pub chat: ChatId,
     pub name: String,
+    /// The picked file, when this is a sticker: the strip and the picker show
+    /// which one is going out.
+    pub sticker: Option<PathBuf>,
     pub percent: u8,
     /// Roughly how long the rest takes, once the pace is known.
     pub seconds_left: Option<u32>,
