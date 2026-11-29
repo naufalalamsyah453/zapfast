@@ -3928,6 +3928,7 @@ impl App {
                         .image_preview
                         .as_ref()
                         .map(PreviewState::chat)
+                        .filter(|id| !id.is_empty())
                         .is_some_and(|id| {
                             self.chat(id)
                                 .is_none_or(|chat| chat.locked && !self.locked_folder_open())
@@ -5333,6 +5334,14 @@ impl App {
     fn drop_locked_panel(&mut self) {
         if self.info.is_some() && !self.info_media_allowed() {
             self.close_info();
+            // Its profile photo, opened on its own, leaves with the panel.
+            if self
+                .image_preview
+                .as_ref()
+                .is_some_and(|preview| preview.chat().is_empty())
+            {
+                self.image_preview = None;
+            }
         }
     }
 
@@ -10871,12 +10880,11 @@ impl App {
         if self.video.message().is_some() && self.video_chat != self.open_chat {
             self.video.stop();
         }
-        // The viewer shows the open chat's media, and leaves with it.
-        if self
-            .image_preview
-            .as_ref()
-            .is_some_and(|preview| self.open_chat.as_deref() != Some(preview.chat()))
-        {
+        // The viewer shows the open chat's media, and leaves with it. A
+        // picture opened on its own, a profile photo, belongs to no chat.
+        if self.image_preview.as_ref().is_some_and(|preview| {
+            !preview.chat().is_empty() && self.open_chat.as_deref() != Some(preview.chat())
+        }) {
             self.image_preview = None;
             self.viewer_media.clear();
             self.viewer_media_chat = None;
@@ -17664,6 +17672,25 @@ mod tests {
         assert_eq!(reads, 0);
         assert!(app.pending.is_empty());
         assert!(ctx.memory(|memory| memory.has_focus(control)));
+    }
+
+    /// A profile photo opens on its own, with no chat behind it, so neither
+    /// the next frame nor a fresh chat list takes it away.
+    #[test]
+    fn a_picture_opened_alone_stays_in_the_viewer() {
+        let mut app = app_with_album(1);
+        let ctx = egui::Context::default();
+        app.image_preview = Some(PreviewState::new(
+            Some(PathBuf::from("/fixture/photo.jpg")),
+            String::new(),
+            String::new(),
+        ));
+
+        app.tick_video(&ctx);
+        let chats = app.chats.clone();
+        app.apply_backend_event(Event::Chats(chats), true);
+
+        assert!(app.image_preview.is_some());
     }
 
     #[test]

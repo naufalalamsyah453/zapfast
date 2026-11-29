@@ -987,6 +987,39 @@ fn app_lock_rows(app: &App, privacy: &mut Section) {
     }
 }
 
+/// Our own photo opens a menu to see or change it; with no photo yet, a click
+/// goes straight to choosing one.
+fn profile_picture_menu(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    response: &egui::Response,
+    picture: Option<&std::path::Path>,
+) {
+    let Some(picture) = picture else {
+        if response.clicked() {
+            app.actions.push(Action::PickProfilePicture);
+        }
+        return;
+    };
+    let palette = app.palette;
+    let view = crate::i18n::gettext(app.locale, "View photo");
+    let change = crate::i18n::gettext(app.locale, "Change photo");
+    let width = widgets::menu_width(ui, &[view.as_ref(), change.as_ref()], true);
+    egui::Popup::menu(response)
+        .width(width)
+        .frame(widgets::menu_frame(&palette))
+        .show(|ui| {
+            if widgets::menu_item(ui, &palette, Some(Icon::Eye), &view) {
+                app.actions.push(super::info::view_photo(picture));
+                ui.close();
+            }
+            if widgets::menu_item(ui, &palette, Some(Icon::Image), &change) {
+                app.actions.push(Action::PickProfilePicture);
+                ui.close();
+            }
+        });
+}
+
 /// The password form under the app lock row. Its fields belong to the view;
 /// the passwords leave them only for the checking thread.
 fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
@@ -1645,7 +1678,7 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.x = 14.0;
         let picture = app.avatar_full(&me).or_else(|| app.avatar(&me));
         let change_picture = crate::i18n::gettext(app.locale, "Change profile picture");
-        if widgets::clickable_avatar(
+        let response = widgets::clickable_avatar(
             ui,
             &palette,
             &name,
@@ -1655,11 +1688,8 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
             &change_picture,
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(change_picture.as_ref())
-        .clicked()
-        {
-            app.actions.push(Action::PickProfilePicture);
-        }
+        .on_hover_text(change_picture.as_ref());
+        profile_picture_menu(app, ui, &response, picture.as_deref());
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - 380.0).max(160.0));
             if let Some((draft_name, draft_about)) = &mut draft {

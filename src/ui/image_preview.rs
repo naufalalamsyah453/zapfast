@@ -223,6 +223,22 @@ fn field_panels(stage: Rect, drawn: Rect) -> [Rect; 4] {
     ]
 }
 
+fn is_profile_photo(app: &App, path: &Path) -> bool {
+    path.starts_with(app.dirs.avatar_cache_dir())
+}
+
+/// The name offered when saving a picture. A profile photo's cache name holds
+/// the contact's number, so it is not offered.
+fn save_name(app: &App, path: &Path) -> String {
+    if is_profile_photo(app, path) {
+        return "profile-photo.jpg".to_owned();
+    }
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("image.png")
+        .to_owned()
+}
+
 /// Title, the actions that reach the message, and the zoom controls.
 fn header(
     app: &mut App,
@@ -240,6 +256,12 @@ fn header(
         .chat(chat)
         .map(|known| app.chat_title(known))
         .unwrap_or_else(|| {
+            if preview
+                .path()
+                .is_some_and(|path| is_profile_photo(app, path))
+            {
+                return crate::i18n::gettext(app.locale, "Profile photo").into_owned();
+            }
             preview
                 .path()
                 .and_then(Path::file_name)
@@ -317,6 +339,25 @@ fn header(
                     .clicked()
                 {
                     actions.push(Action::CopyImage(path.to_owned()));
+                }
+                // A picture opened on its own, such as a profile photo, has
+                // no message to save it from.
+                if !has_message
+                    && theme::icon_button(
+                        ui,
+                        Icon::Download,
+                        18.0,
+                        palette.secondary,
+                        palette.text,
+                        crate::i18n::gettext(app.locale, "Save as…").as_ref(),
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::CloseImagePreview);
+                    actions.push(Action::SaveAttachmentAs {
+                        path: path.to_owned(),
+                        name: save_name(app, path),
+                    });
                 }
             }
             if let Some(motion) = &motion {
@@ -653,14 +694,9 @@ fn still(
                                         Some(Icon::Download),
                                         &save_label,
                                     ) {
-                                        let name = path
-                                            .file_name()
-                                            .and_then(|name| name.to_str())
-                                            .unwrap_or("image.png")
-                                            .to_owned();
                                         app.actions.push(Action::SaveAttachmentAs {
                                             path: path.to_owned(),
-                                            name,
+                                            name: save_name(app, path),
                                         });
                                     }
                                     if crate::ui::widgets::menu_item(

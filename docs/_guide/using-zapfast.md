@@ -782,6 +782,11 @@ name the card shows the WhatsApp number those buttons use, which is the one
 WhatsApp attached to the card even where the card writes another; a card with
 only a local number shows that number.
 
+**Development builds** save a profile photo to this computer. Click the photo
+in the contact or group details, or choose **View photo** from a group's photo
+menu or from your own photo in **Settings**, then **Save as…** at the top of the
+viewer.
+
 The contact or group details, opened from the chat header or by right-clicking
 a chat in the list, show a chat's disappearing-messages timer, or **Off** once
 it has been turned off. Click the timer to choose **Off**, **24 hours**,

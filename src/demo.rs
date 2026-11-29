@@ -26153,6 +26153,58 @@ mod call_surface_tests {
         );
     }
 
+    /// A profile photo opened on its own can be saved, and is not titled by
+    /// its cache name, which holds the contact's number.
+    #[test]
+    fn a_profile_photo_in_the_viewer_can_be_saved() {
+        let (mut app, ctx) = header_app();
+        let picture = app.dirs.avatar_file("12025550123@s.whatsapp.net", true);
+        std::fs::create_dir_all(picture.parent().unwrap()).unwrap();
+        image::RgbImage::new(8, 8).save(&picture).unwrap();
+        app.actions.push(crate::model::Action::PreviewImage {
+            path: picture,
+            chat: String::new(),
+            message: String::new(),
+            card: None,
+        });
+
+        let shown = labels(&mut app, &ctx);
+
+        assert!(shown.contains(&"Save as…".to_owned()), "{shown:?}");
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        // Plain text, the title included, is a node's value.
+        let text: Vec<String> = output
+            .platform_output
+            .accesskit_update
+            .expect("accessibility tree")
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| node.value().map(str::to_owned))
+            .collect();
+        assert!(text.contains(&"Profile photo".to_owned()), "{text:?}");
+        assert!(
+            !text
+                .iter()
+                .chain(&shown)
+                .any(|line| line.contains("12025550123")),
+            "{text:?}"
+        );
+    }
+
     /// The demo with a group's chat open, ready to read its header's labels.
     fn header_app() -> (App, egui::Context) {
         let mut app = app();
