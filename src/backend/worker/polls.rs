@@ -438,6 +438,7 @@ impl Worker {
         }
         let selectable = draft.selectable();
         let row = Message {
+            withdrawn: false,
             id: created.id.clone(),
             chat: chat.clone(),
             sender: self.me(),

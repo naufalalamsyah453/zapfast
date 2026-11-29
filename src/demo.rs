@@ -266,6 +266,7 @@ const RTL_NUMBERS: &str = "لدي ٤٥ رسالة، الساعة ١٢:٣٠\nعن
 
 fn message(chat: &str, id: &str, from_me: bool, timestamp: i64, content: Content) -> Message {
     Message {
+        withdrawn: false,
         id: id.to_owned(),
         chat: chat.to_owned(),
         sender: if from_me {

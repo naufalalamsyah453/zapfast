@@ -256,6 +256,7 @@ impl Worker {
         let id = client.generate_message_id().into_string();
         let content = classify(&message).expect("validated interactive reply");
         let row = Message {
+            withdrawn: false,
             id: id.clone(),
             chat: chat.clone(),
             sender: self.me(),

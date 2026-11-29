@@ -997,6 +997,7 @@ impl Worker {
             self.apply_ephemeral(&sender, &mut message);
             let outgoing = client.generate_message_id().into_string();
             let row = Message {
+                withdrawn: false,
                 id: outgoing.clone(),
                 chat: sender.clone(),
                 sender: self.me(),

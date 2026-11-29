@@ -607,6 +607,10 @@ pub struct Message {
     /// JPEG preview sent with an attachment or link.
     #[serde(default)]
     pub thumbnail: Option<Vec<u8>>,
+    /// Someone else deleted this for everyone, and it was kept here as it
+    /// was.
+    #[serde(default)]
+    pub withdrawn: bool,
 }
 
 /// Raw WhatsApp mention token and its canonical id.
@@ -641,11 +645,17 @@ impl Message {
             && !(self.from_me && matches!(self.status, Delivery::Pending | Delivery::Failed))
     }
 
+    /// Whether this was deleted for everyone, kept here or not. WhatsApp no
+    /// longer holds it, so nothing may be sent that points at it.
+    pub fn deleted_for_everyone(&self) -> bool {
+        self.withdrawn || matches!(self.content, Content::Revoked)
+    }
+
     /// Returns a valid individual sender only for an incoming, non-revoked group message.
     pub fn private_reply_recipient(&self) -> Option<&str> {
         (!self.from_me
             && ChatKind::from_id(&self.chat) == ChatKind::Group
-            && !matches!(self.content, Content::Revoked)
+            && !self.deleted_for_everyone()
             && self.sender.split_once('@').is_some_and(|(user, server)| {
                 !user.is_empty() && matches!(server, "s.whatsapp.net" | "lid")
             }))
@@ -4471,6 +4481,7 @@ mod tests {
 
     fn row(id: &str, timestamp: i64, content: Content) -> Message {
         Message {
+            withdrawn: false,
             id: id.into(),
             chat: "1@s.whatsapp.net".into(),
             sender: "1@s.whatsapp.net".into(),

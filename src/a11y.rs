@@ -25,6 +25,8 @@ pub struct MessageLabel<'a> {
     pub reply_to: Option<(&'a str, &'a str)>,
     pub forwarded: bool,
     pub edited: bool,
+    /// Deleted for everyone by someone else, and kept here.
+    pub withdrawn: bool,
     /// The star and pin marks beside the time.
     pub starred: bool,
     pub pinned: bool,
@@ -131,6 +133,9 @@ pub fn message_label(locale: Locale, label: &MessageLabel<'_>) -> String {
     }
     if label.edited {
         parts.push(gettext(locale, "edited").into_owned());
+    }
+    if label.withdrawn {
+        parts.push(gettext(locale, "deleted for everyone, kept on this computer").into_owned());
     }
     if label.starred {
         parts.push(gettext(locale, "starred").into_owned());
@@ -459,6 +464,7 @@ mod tests {
             reply_to: None,
             forwarded: false,
             edited: false,
+            withdrawn: false,
             starred: false,
             pinned: false,
             reactions: &[],
@@ -498,6 +504,7 @@ mod tests {
         let label = MessageLabel {
             body: "Document, report.pdf",
             edited: true,
+            withdrawn: false,
             reactions: &reactions,
             attachment: Some("not downloaded"),
             ..base()
@@ -549,6 +556,7 @@ mod tests {
             reply_to: Some(("Sara", "dinner?")),
             forwarded: true,
             edited: true,
+            withdrawn: false,
             starred: true,
             pinned: true,
             reactions: &reactions,

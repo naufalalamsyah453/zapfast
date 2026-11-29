@@ -588,6 +588,14 @@ fn sections(app: &App) -> Vec<Section> {
         "",
         |settings| &mut settings.send_typing,
     );
+    privacy.account_toggle(
+        translated(locale, "Keep deleted messages"),
+        translated(
+            locale,
+            "A message someone deletes for everyone stays on this computer, marked with a cross.",
+        ),
+        |settings| &mut settings.keep_revoked,
+    );
     app_lock_rows(app, &mut privacy);
     privacy.row(
         translated(locale, "Blocked contacts"),

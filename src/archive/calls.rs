@@ -85,6 +85,7 @@ mod tests {
 
     fn entry(chat: &str, id: &str, from_me: bool, timestamp: i64) -> Message {
         Message {
+            withdrawn: false,
             id: id.to_owned(),
             chat: chat.to_owned(),
             sender: chat.to_owned(),

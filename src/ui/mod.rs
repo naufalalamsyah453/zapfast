@@ -1232,6 +1232,7 @@ mod idle_tests {
         app.scroll_to_bottom = true;
         let mut conversation = crate::app::Conversation::default();
         conversation.messages.push(crate::model::Message {
+            withdrawn: false,
             id: "m1".into(),
             chat: chat.id.clone(),
             sender: "123@s.whatsapp.net".into(),
@@ -1291,6 +1292,7 @@ mod idle_tests {
         let mut conversation = crate::app::Conversation::default();
         for i in 0..20 {
             conversation.messages.push(crate::model::Message {
+                withdrawn: false,
                 id: format!("m{i}"),
                 chat: chat.id.clone(),
                 sender: "123@s.whatsapp.net".into(),
@@ -1722,6 +1724,7 @@ mod idle_tests {
         let mut conversation = crate::app::Conversation::default();
         for i in 0..60 {
             conversation.messages.push(crate::model::Message {
+                withdrawn: false,
                 id: format!("m{i}"),
                 chat: chat.id.clone(),
                 sender: "123@s.whatsapp.net".into(),

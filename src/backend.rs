@@ -360,6 +360,9 @@ pub enum Command {
         chat: ChatId,
         message: String,
     },
+    /// "Keep deleted messages": whether a deletion for everyone made by
+    /// someone else leaves the message here, marked.
+    SetKeepRevoked(bool),
     /// Whether the background may fetch older history, and the chat the reader
     /// has open, so it is asked for its older messages first.
     SetHistoryPrefetch {

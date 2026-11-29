@@ -363,6 +363,12 @@ pub(crate) fn can_select(content: &Content) -> bool {
     )
 }
 
+/// [`can_select`] for a loaded message: a kept deletion cannot be forwarded,
+/// so it stays out of selections too.
+pub(crate) fn can_select_message(message: &Message) -> bool {
+    !message.withdrawn && can_select(&message.content)
+}
+
 /// Adds the messages from `anchor` to `to` to a selection, in either
 /// direction, keeping the chat's order and skipping content that cannot
 /// be forwarded.
@@ -373,7 +379,7 @@ fn add_range(messages: &[Message], ids: &mut Vec<String>, anchor: &str, to: &str
     };
     let (from, to) = (from.min(to), from.max(to));
     for message in &messages[from..=to] {
-        if can_select(&message.content) && !ids.contains(&message.id) {
+        if can_select_message(message) && !ids.contains(&message.id) {
             ids.push(message.id.clone());
         }
     }
@@ -3704,7 +3710,7 @@ impl App {
     /// Whether an outgoing message can still be revoked for everyone.
     pub fn can_revoke(&self, message: &Message) -> bool {
         message.from_me
-            && !matches!(message.content, Content::Revoked)
+            && !message.deleted_for_everyone()
             && crate::util::now() - message.timestamp <= REVOKE_WINDOW.as_secs() as i64
     }
 
@@ -5485,7 +5491,7 @@ impl App {
         let selectable = |id: &str| {
             conversation
                 .and_then(|conversation| conversation.message(id))
-                .is_some_and(|message| can_select(&message.content))
+                .is_some_and(can_select_message)
         };
         let ids: Vec<String> = ids.into_iter().filter(|id| selectable(id)).collect();
         let anchor_gone = self
@@ -7598,6 +7604,18 @@ impl App {
         }
     }
 
+    /// Tells each account's worker its "Keep deleted messages". Sent only
+    /// when it changes, like `sync_prefetch`.
+    fn sync_keep_revoked(&mut self) {
+        for account in &mut self.accounts {
+            let on = account.settings.keep_revoked;
+            if account.keep_revoked_sent != Some(on) {
+                account.backend.send(Command::SetKeepRevoked(on));
+                account.keep_revoked_sent = Some(on);
+            }
+        }
+    }
+
     fn save_settings(&mut self) {
         self.settings_dirty = false;
         self.last_settings_save = Instant::now();
@@ -9038,7 +9056,7 @@ impl App {
                         .conversations
                         .get(&chat)
                         .and_then(|conversation| conversation.message(&id))
-                        .is_some_and(|message| can_select(&message.content))
+                        .is_some_and(can_select_message)
                 {
                     self.selection = Some((chat, vec![id.clone()]));
                     self.selection_anchor = Some(id);
@@ -9117,7 +9135,7 @@ impl App {
                         .conversations
                         .get(chat.as_str())
                         .and_then(|conversation| conversation.message(&id))
-                        .is_some_and(|message| can_select(&message.content));
+                        .is_some_and(can_select_message);
                     if !selectable {
                         return;
                     }
@@ -9736,6 +9754,14 @@ impl App {
                 message,
                 emoji,
             } => {
+                if self
+                    .conversations
+                    .get(&chat)
+                    .and_then(|conversation| conversation.message(&message))
+                    .is_some_and(|message| message.withdrawn)
+                {
+                    return;
+                }
                 // Only a reaction chosen in the open picker hands focus back
                 // to the list that opened it.
                 let picker_open = self.reaction_target.is_some();
@@ -11264,6 +11290,7 @@ impl App {
         self.apply_actions(ctx);
         self.sync_chat_export_permission();
         self.sync_prefetch();
+        self.sync_keep_revoked();
         self.hold_media();
         self.follow_receipts();
         self.sync_badge();
@@ -16046,6 +16073,7 @@ mod tests {
         theirs.unread = 1;
         app.accounts[1].chats.push(theirs);
         let message = |id: &str| Message {
+            withdrawn: false,
             id: id.into(),
             chat: chat.into(),
             sender: chat.into(),
@@ -21952,6 +21980,7 @@ mod tests {
 
     fn message(chat: &str, id: &str, timestamp: i64) -> Message {
         Message {
+            withdrawn: false,
             id: id.into(),
             chat: chat.into(),
             sender: chat.into(),
@@ -27692,6 +27721,7 @@ mod name_tests {
             "a short number is not a mention"
         );
         let message = Message {
+            withdrawn: false,
             id: "m".into(),
             chat: "1@s.whatsapp.net".into(),
             sender: "1@s.whatsapp.net".into(),
@@ -28011,6 +28041,7 @@ mod app_lock_tests {
         chat.unread = 1;
         app.chats = vec![chat];
         Message {
+            withdrawn: false,
             id: "m1".into(),
             chat: CHAT.into(),
             sender: CHAT.into(),

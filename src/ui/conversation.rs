@@ -2699,6 +2699,10 @@ fn download_fraction(view: &View<'_>, message: &Message) -> Option<f32> {
 
 /// Protocol album parent carried by pictures and ordinary videos.
 fn album_id(message: &Message) -> Option<&str> {
+    // A kept deletion stands alone, so its own cross shows.
+    if message.withdrawn {
+        return None;
+    }
     match &message.content {
         Content::Image { media, .. }
         | Content::Video {
@@ -2719,6 +2723,7 @@ fn loose_picture(message: &Message) -> bool {
         &message.content,
         Content::Image { caption: None, media, .. } if media.album.is_none()
     ) && message.quoted.is_none()
+        && !message.withdrawn
 }
 
 /// The run of at least [`LOOSE_ALBUM_MIN`] loose pictures holding `index`:
@@ -3756,7 +3761,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                     (&selection, &response, band)
                                 {
                                     let checked = selected.contains(&message.id);
-                                    let selectable = crate::app::can_select(&message.content);
+                                    let selectable = crate::app::can_select_message(message);
                                     // While selecting, a click anywhere on the row picks
                                     // the message: its check box, text, links and media,
                                     // and the strip beside it, from one edge of the view
@@ -3920,7 +3925,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                 } else if let Some(response) = &response
                                     && response.clicked()
                                     && ui.input(|input| input.modifiers.command)
-                                    && crate::app::can_select(&message.content)
+                                    && crate::app::can_select_message(message)
                                 {
                                     // Ctrl-click (Command-click on macOS) starts a selection.
                                     actions.push(Action::SelectMessage(message.id.clone()));
@@ -4063,6 +4068,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                         .map(|(name, text)| (name.as_str(), text.as_str())),
                                     forwarded: message.forwarded,
                                     edited: last.edited,
+                                    withdrawn: last.withdrawn,
                                     starred: view.starred.is_some_and(|ids| ids.contains(&last.id)),
                                     pinned: view.pins.is_some_and(|ids| ids.contains(&last.id)),
                                     reactions: &reactions,
@@ -4671,7 +4677,8 @@ fn reaction_affordance(
         return;
     }
     // A call in the chat is a record, as in WhatsApp: no reactions, no replies.
-    if matches!(message.content, Content::Call { .. }) {
+    // A kept deletion no longer takes reactions, replies or forwards.
+    if message.withdrawn || matches!(message.content, Content::Call { .. }) {
         return;
     }
     let rect = reaction_affordance_rect(shown, bounds, message.from_me);
@@ -4711,7 +4718,7 @@ fn reaction_affordance(
     // forward dialog accepts offers the control.
     let forward_rect = rect.translate(vec2(outward * if reply_fits { 2.0 } else { 1.0 }, 0.0));
     let forward_fits =
-        crate::app::can_select(&message.content) && bounds.contains_rect(forward_rect);
+        crate::app::can_select_message(message) && bounds.contains_rect(forward_rect);
     let reach = if forward_fits {
         rect.union(forward_rect)
     } else if reply_fits {
@@ -5340,6 +5347,7 @@ fn call_menu(
 /// Starts a reply when the response was double-clicked, as the menu's "Reply".
 fn reply_on_double_click(response: &egui::Response, message: &Message, actions: &mut Vec<Action>) {
     if response.double_clicked()
+        && !message.withdrawn
         && !matches!(message.content, Content::Revoked | Content::Call { .. })
     {
         actions.push(Action::Reply(message.id.clone()));
@@ -6507,8 +6515,13 @@ fn footer_width(ui: &egui::Ui, message: &Message, starred: bool, pinned: bool) -
     // Only a message that carries a mark reserves its slot, as WhatsApp does:
     // a plain footer is the clock and the ticks alone. Starring or pinning
     // grows that bubble's footer by one slot each.
-    let marks =
-        if starred { FOOTER_MARK_SLOT } else { 0.0 } + if pinned { FOOTER_MARK_SLOT } else { 0.0 };
+    let marks = if starred { FOOTER_MARK_SLOT } else { 0.0 }
+        + if pinned { FOOTER_MARK_SLOT } else { 0.0 }
+        + if message.withdrawn {
+            FOOTER_MARK_SLOT
+        } else {
+            0.0
+        };
     time + edited + not_sent + if message.from_me { 19.0 } else { 0.0 } + marks
 }
 
@@ -6591,8 +6604,13 @@ fn footer_over_picture(
             .layout_no_wrap(NOT_SENT.to_owned(), theme::medium(11.0), Color32::WHITE)
     });
     let tick_width = if message.from_me { 19.0 } else { 0.0 };
-    let marks =
-        if starred { FOOTER_MARK_SLOT } else { 0.0 } + if pinned { FOOTER_MARK_SLOT } else { 0.0 };
+    let marks = if starred { FOOTER_MARK_SLOT } else { 0.0 }
+        + if pinned { FOOTER_MARK_SLOT } else { 0.0 }
+        + if message.withdrawn {
+            FOOTER_MARK_SLOT
+        } else {
+            0.0
+        };
     let width = time.size().x
         + failed.as_ref().map_or(0.0, |galley| galley.size().x + 6.0)
         + tick_width
@@ -6648,6 +6666,16 @@ fn footer_over_picture(
         });
         response.on_hover_text(NOT_SENT_HINT);
     }
+    if message.withdrawn {
+        x -= FOOTER_MARK_SLOT;
+        withdrawn_mark(
+            ui,
+            view,
+            message,
+            pos2(x + FOOTER_MARK / 2.0, row.center().y),
+            Color32::WHITE,
+        );
+    }
     if pinned {
         x -= FOOTER_MARK_SLOT;
         theme::paint_icon(
@@ -6679,6 +6707,27 @@ fn footer_over_picture(
     });
 }
 
+/// The cross beside the time of a message someone else deleted for everyone
+/// and this computer kept.
+fn withdrawn_mark(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    center: egui::Pos2,
+    tint: Color32,
+) {
+    let rect = Rect::from_center_size(center, Vec2::splat(FOOTER_MARK));
+    theme::paint_icon(ui, Icon::CircleX, rect, FOOTER_MARK, tint);
+    let label = crate::i18n::gettext(view.locale, "Deleted for everyone, kept on this computer");
+    let response = ui.interact(
+        rect.expand(2.0),
+        ui.id().with(("withdrawn", &message.id)),
+        Sense::hover(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &*label));
+    response.on_hover_text(&*label);
+}
+
 /// Where a message's time and ticks were drawn, for layout tests.
 pub fn footer_id(chat: &str, message: &str) -> egui::Id {
     bubble_id(chat, message).with("footer")
@@ -6687,7 +6736,7 @@ pub fn footer_id(chat: &str, message: &str) -> egui::Id {
 /// Whether "Message info" has receipts to show: our own sent message.
 fn has_message_info(message: &Message) -> bool {
     message.from_me
-        && !matches!(message.content, Content::Revoked)
+        && !message.deleted_for_everyone()
         && !matches!(
             message.status,
             Delivery::None | Delivery::Pending | Delivery::Failed
@@ -6791,6 +6840,16 @@ fn footer(
         rect.center().y - 7.5..=rect.center().y + 7.5,
     );
     status_opens_info(ui, view, message, status, actions);
+    if message.withdrawn {
+        x -= FOOTER_MARK_SLOT;
+        withdrawn_mark(
+            ui,
+            view,
+            message,
+            pos2(x + FOOTER_MARK / 2.0, rect.center().y),
+            palette.danger,
+        );
+    }
     if pinned {
         // Left of the clock, in the room `footer_width` counted for it.
         x -= FOOTER_MARK_SLOT;
@@ -7190,10 +7249,8 @@ fn selection_can_revoke(messages: &[Message], selected: &[String], now: i64) -> 
     for message in messages {
         if remaining.remove(message.id.as_str()) {
             if !message.from_me
-                || matches!(
-                    message.content,
-                    Content::Revoked | Content::DisappearingTimer { .. }
-                )
+                || message.deleted_for_everyone()
+                || matches!(message.content, Content::DisappearingTimer { .. })
                 || now - message.timestamp > crate::app::REVOKE_WINDOW.as_secs() as i64
             {
                 return false;
@@ -7272,89 +7329,97 @@ fn context_menu(
         call_menu(ui, view, &message.id, group, actions);
         return;
     }
-    let mine = own_reaction(message);
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 34.0),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for emoji in quick_reactions(message, view.reaction_emoji) {
-                let chosen = mine == Some(emoji);
-                let line = widgets::line(ui, emoji, theme::regular(20.0), palette.text, 40.0, 1);
+    // A kept deletion takes no reactions.
+    if !message.withdrawn {
+        let mine = own_reaction(message);
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 34.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for emoji in quick_reactions(message, view.reaction_emoji) {
+                    let chosen = mine == Some(emoji);
+                    let line =
+                        widgets::line(ui, emoji, theme::regular(20.0), palette.text, 40.0, 1);
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+                    // Screen readers speak the emoji's name.
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), emoji)
+                    });
+                    theme::focus_outline(ui, response.id, rect, 17.0);
+                    if chosen {
+                        ui.painter()
+                            .circle_filled(rect.center(), 17.0, palette.surface_active);
+                        ui.painter().circle_stroke(
+                            rect.center(),
+                            16.0,
+                            Stroke::new(1.5, palette.accent),
+                        );
+                    } else if response.hovered() {
+                        ui.painter()
+                            .circle_filled(rect.center(), 17.0, palette.surface_hover);
+                    }
+                    line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
+                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let response = if chosen {
+                        response.on_hover_text(
+                            crate::i18n::gettext(view.locale, "Remove your reaction").into_owned(),
+                        )
+                    } else {
+                        response
+                    };
+                    if response.clicked() {
+                        // Selecting our current reaction removes it.
+                        actions.push(Action::React {
+                            chat: chat.clone(),
+                            message: message.id.clone(),
+                            emoji: reaction_choice(mine, emoji),
+                        });
+                        ui.close();
+                    }
+                }
                 let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                // Screen readers speak the emoji's name.
+                // The tooltip doubles as the screen reader's label.
+                let more = crate::i18n::gettext(view.locale, "React with any emoji").into_owned();
                 response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), emoji)
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &more)
                 });
                 theme::focus_outline(ui, response.id, rect, 17.0);
-                if chosen {
-                    ui.painter()
-                        .circle_filled(rect.center(), 17.0, palette.surface_active);
+                if ui.is_rect_visible(rect) {
+                    let hovered = response.hovered();
+                    ui.painter().circle_filled(
+                        rect.center(),
+                        17.0,
+                        if hovered {
+                            palette.surface_hover
+                        } else {
+                            palette.surface
+                        },
+                    );
                     ui.painter().circle_stroke(
                         rect.center(),
                         16.0,
-                        Stroke::new(1.5, palette.accent),
+                        Stroke::new(1.0, palette.outline),
                     );
-                } else if response.hovered() {
-                    ui.painter()
-                        .circle_filled(rect.center(), 17.0, palette.surface_hover);
+                    theme::paint_icon(ui, Icon::Plus, rect, 16.0, palette.secondary);
                 }
-                line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
-                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                let response = if chosen {
-                    response.on_hover_text(
-                        crate::i18n::gettext(view.locale, "Remove your reaction").into_owned(),
-                    )
-                } else {
-                    response
-                };
-                if response.clicked() {
-                    // Selecting our current reaction removes it.
-                    actions.push(Action::React {
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(more)
+                    .clicked()
+                {
+                    actions.push(Action::OpenReactionPicker {
                         chat: chat.clone(),
                         message: message.id.clone(),
-                        emoji: reaction_choice(mine, emoji),
+                        beside_menu: true,
+                        from_list: false,
                     });
-                    ui.close();
                 }
-            }
-            let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-            // The tooltip doubles as the screen reader's label.
-            let more = crate::i18n::gettext(view.locale, "React with any emoji").into_owned();
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &more)
-            });
-            theme::focus_outline(ui, response.id, rect, 17.0);
-            if ui.is_rect_visible(rect) {
-                let hovered = response.hovered();
-                ui.painter().circle_filled(
-                    rect.center(),
-                    17.0,
-                    if hovered {
-                        palette.surface_hover
-                    } else {
-                        palette.surface
-                    },
-                );
-                ui.painter()
-                    .circle_stroke(rect.center(), 16.0, Stroke::new(1.0, palette.outline));
-                theme::paint_icon(ui, Icon::Plus, rect, 16.0, palette.secondary);
-            }
-            if response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(more)
-                .clicked()
-            {
-                actions.push(Action::OpenReactionPicker {
-                    chat: chat.clone(),
-                    message: message.id.clone(),
-                    beside_menu: true,
-                    from_list: false,
-                });
-            }
-        },
-    );
-    widgets::menu_separator(ui, &palette);
+            },
+        );
+        widgets::menu_separator(ui, &palette);
+    }
     // The first item below the reactions, which a menu opened from the
     // keyboard focuses: Reply, or whichever comes first. A deleted message
     // has none of the rows down to Select: its first entry, or Delete for
@@ -7365,7 +7430,8 @@ fn context_menu(
         first.get_or_insert(response.id);
         response.clicked()
     };
-    if can_reply(&message.content)
+    if !message.withdrawn
+        && can_reply(&message.content)
         && item(ui, Icon::Reply, &crate::i18n::gettext(view.locale, "Reply"))
     {
         if matches!(origin, MenuOrigin::List) {
@@ -7397,7 +7463,10 @@ fn context_menu(
     } else {
         crate::i18n::gettext(view.locale, "Star")
     };
-    if !matches!(message.content, Content::Revoked) && item(ui, Icon::Star, &star_label) {
+    if !matches!(message.content, Content::Revoked)
+        && (starred || !message.withdrawn)
+        && item(ui, Icon::Star, &star_label)
+    {
         actions.push(Action::SetStar {
             chat: chat.clone(),
             message: message.id.clone(),
@@ -7411,14 +7480,17 @@ fn context_menu(
     } else {
         crate::i18n::gettext(view.locale, "Pin message")
     };
-    if !matches!(message.content, Content::Revoked) && item(ui, Icon::Pin, &pin_label) {
+    if !matches!(message.content, Content::Revoked)
+        && (pinned || !message.withdrawn)
+        && item(ui, Icon::Pin, &pin_label)
+    {
         actions.push(Action::SetMessagePinned {
             chat: chat.clone(),
             message: message.id.clone(),
             pinned: !pinned,
         });
     }
-    if crate::app::can_select(&message.content)
+    if crate::app::can_select_message(message)
         && item(
             ui,
             Icon::Forward,
@@ -7444,7 +7516,7 @@ fn context_menu(
             card: None,
         });
     }
-    if crate::app::can_select(&message.content)
+    if crate::app::can_select_message(message)
         && item(
             ui,
             Icon::Check,
@@ -7871,7 +7943,7 @@ impl RevokeBlocker {
 pub(crate) fn revoke_blocker(message: &Message, now: i64) -> Option<RevokeBlocker> {
     if !message.from_me {
         Some(RevokeBlocker::NotOurs)
-    } else if matches!(message.content, Content::Revoked) {
+    } else if message.deleted_for_everyone() {
         Some(RevokeBlocker::Deleted)
     } else if now - message.timestamp > crate::app::REVOKE_WINDOW.as_secs() as i64 {
         Some(RevokeBlocker::TooOld)
@@ -8842,6 +8914,7 @@ fn carousel(
 /// would repeat on each card in copied transcripts.
 fn carousel_row(message: &Message, index: usize, card: &crate::model::InteractiveCard) -> Message {
     Message {
+        withdrawn: false,
         id: format!("{}-card-{index}", message.id),
         chat: message.chat.clone(),
         sender: message.sender.clone(),
@@ -12080,6 +12153,7 @@ mod tests {
     fn batch_revoke_requires_every_selected_message_to_be_eligible() {
         let now = crate::util::now();
         let first = Message {
+            withdrawn: false,
             id: "first".into(),
             chat: "synthetic-chat".into(),
             sender: "me".into(),
@@ -12298,6 +12372,7 @@ mod tests {
         let mut attachment = media(Some(640), Some(480));
         attachment.album = album.map(str::to_owned);
         Message {
+            withdrawn: false,
             id: id.into(),
             chat: "chat@example".into(),
             sender: sender.into(),
@@ -12389,6 +12464,7 @@ mod tests {
 
     fn message(content: Content) -> Message {
         Message {
+            withdrawn: false,
             id: "m1".into(),
             chat: "peer@s.whatsapp.net".into(),
             sender: "me".into(),
@@ -13077,6 +13153,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let mut message = Message {
+            withdrawn: false,
             id: "fixture".into(),
             chat: "1@s.whatsapp.net".into(),
             sender: "me@s.whatsapp.net".into(),
@@ -13268,6 +13345,7 @@ mod reaction_tests {
 
     fn with_reactions(reactions: Vec<Reaction>) -> Message {
         Message {
+            withdrawn: false,
             id: "m1".into(),
             chat: "a@s.whatsapp.net".into(),
             sender: "a@s.whatsapp.net".into(),

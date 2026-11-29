@@ -253,6 +253,7 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("messages", "forwarded", "INTEGER NOT NULL DEFAULT 0"),
     ("messages", "delivered_at", "INTEGER"),
     ("messages", "read_at", "INTEGER"),
+    ("messages", "withdrawn", "INTEGER NOT NULL DEFAULT 0"),
     ("chats", "read_through", "INTEGER"),
     ("chats", "pending_read", "INTEGER"),
     ("chats", "ephemeral_expiration", "INTEGER"),
@@ -394,11 +395,11 @@ fn chat_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chat> {
 }
 
 /// The columns [`searched_message`] reads, in its order.
-const SEARCH_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order";
+const SEARCH_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, withdrawn";
 
 /// The same columns without the preview blob, for rows whose preview is
 /// never drawn.
-const BARE_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, NULL AS thumbnail, mentions, forwarded, delivered_at, read_at, history_order";
+const BARE_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, NULL AS thumbnail, mentions, forwarded, delivered_at, read_at, history_order, withdrawn";
 
 /// The lowercased text a search matches: text, captions, file names, poll
 /// questions, contact names and places, one per line.
@@ -450,6 +451,7 @@ fn searched_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         quoted: quoted.and_then(|quoted| serde_json::from_str(&quoted).ok()),
         reactions: serde_json::from_str(&reactions).unwrap_or_default(),
         history_order: row.get(16)?,
+        withdrawn: row.get(17)?,
         edited: row.get(10)?,
         mentions: serde_json::from_str(&mentions).unwrap_or_default(),
         forwarded: row.get(13)?,
@@ -1332,8 +1334,8 @@ impl Archive {
         )?;
         let copies = self.duplicate_copies(&lid_chat, &phone_chat)?;
         transaction.execute(
-            "INSERT INTO messages (chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, broadcast_list)
-             SELECT ?2, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, broadcast_list
+            "INSERT INTO messages (chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, broadcast_list, withdrawn)
+             SELECT ?2, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, broadcast_list, withdrawn
              FROM messages WHERE chat = ?1 AND timestamp > COALESCE(
                 (SELECT through FROM chat_removals WHERE chat = ?2), -1)
              ON CONFLICT(chat, id) DO UPDATE SET
@@ -1348,6 +1350,7 @@ impl Archive {
                 mentions = CASE WHEN excluded.edited > messages.edited OR messages.mentions = '[]'
                     THEN excluded.mentions ELSE messages.mentions END,
                 forwarded = MAX(messages.forwarded, excluded.forwarded),
+                withdrawn = MAX(messages.withdrawn, excluded.withdrawn),
                 delivered_at = COALESCE(messages.delivered_at, excluded.delivered_at),
                 read_at = COALESCE(messages.read_at, excluded.read_at),
                 history_order = COALESCE(messages.history_order, excluded.history_order),
@@ -1538,9 +1541,17 @@ impl Archive {
         kept_edited: bool,
         copies: &[MessageCopy; 2],
     ) -> Result<()> {
-        if copies
-            .iter()
-            .any(|copy| matches!(copy.content, Some(Content::Revoked)))
+        // A message kept after its deletion stays kept, whatever the other
+        // copy says.
+        let withdrawn: bool = self.connection.query_row(
+            "SELECT withdrawn FROM messages WHERE chat = ?1 AND id = ?2",
+            params![chat, id],
+            |row| row.get(0),
+        )?;
+        if !withdrawn
+            && copies
+                .iter()
+                .any(|copy| matches!(copy.content, Some(Content::Revoked)))
         {
             if !matches!(kept, Content::Revoked) {
                 self.set_content(chat, id, &Content::Revoked, false)?;
@@ -1725,7 +1736,7 @@ impl Archive {
         limit: usize,
     ) -> Result<Vec<Message>> {
         let mut statement = self.connection.prepare(
-            "SELECT id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order
+            "SELECT id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, withdrawn
              FROM messages
              WHERE chat = ?1 AND (timestamp < ?2 OR (timestamp = ?2 AND (COALESCE(history_order, 9223372036854775807), rowid) <
                  (SELECT COALESCE(history_order, 9223372036854775807), rowid
@@ -1756,6 +1767,7 @@ impl Archive {
                     quoted: quoted.and_then(|quoted| serde_json::from_str(&quoted).ok()),
                     reactions: serde_json::from_str(&reactions).unwrap_or_default(),
                     history_order: row.get(15)?,
+                    withdrawn: row.get(16)?,
                     edited: row.get(9)?,
                     mentions: serde_json::from_str(&mentions).unwrap_or_default(),
                     forwarded: row.get(12)?,
@@ -1895,7 +1907,7 @@ impl Archive {
         limit: usize,
     ) -> Result<Vec<Message>> {
         let mut statement = self.connection.prepare(
-            "SELECT id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order
+            "SELECT id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, withdrawn
              FROM messages
              WHERE chat = ?1 AND timestamp >= ?2 AND (timestamp < ?3 OR (timestamp = ?3 AND (COALESCE(history_order, 9223372036854775807), rowid) <
                  (SELECT COALESCE(history_order, 9223372036854775807), rowid
@@ -1926,6 +1938,7 @@ impl Archive {
                     quoted: quoted.and_then(|quoted| serde_json::from_str(&quoted).ok()),
                     reactions: serde_json::from_str(&reactions).unwrap_or_default(),
                     history_order: row.get(15)?,
+                    withdrawn: row.get(16)?,
                     edited: row.get(9)?,
                     mentions: serde_json::from_str(&mentions).unwrap_or_default(),
                     forwarded: row.get(12)?,
@@ -2577,7 +2590,7 @@ impl Archive {
 
     pub fn message(&self, chat: &str, id: &str) -> Result<Option<Message>> {
         let mut statement = self.connection.prepare(
-            "SELECT sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order
+            "SELECT sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, withdrawn
              FROM messages WHERE chat = ?1 AND id = ?2",
         )?;
         statement
@@ -2602,6 +2615,7 @@ impl Archive {
                     quoted: quoted.and_then(|quoted| serde_json::from_str(&quoted).ok()),
                     reactions: serde_json::from_str(&reactions).unwrap_or_default(),
                     history_order: row.get(14)?,
+                    withdrawn: row.get(15)?,
                     edited: row.get(8)?,
                     mentions: serde_json::from_str(&mentions).unwrap_or_default(),
                     forwarded: row.get(11)?,
@@ -2763,6 +2777,18 @@ impl Archive {
             // Deleted for everyone: the message is gone, so its pin is too.
             self.delete_pin(chat, id)?;
         }
+        Ok(changed > 0)
+    }
+
+    /// Marks a message as deleted for everyone while keeping what it said.
+    /// One already shown as deleted has nothing left to keep.
+    pub fn set_withdrawn(&self, chat: &str, id: &str) -> Result<bool> {
+        let revoked = serde_json::to_string(&Content::Revoked).unwrap_or_default();
+        let changed = self.connection.execute(
+            "UPDATE messages SET withdrawn = 1
+             WHERE chat = ?1 AND id = ?2 AND withdrawn = 0 AND content <> ?3",
+            params![chat, id, revoked],
+        )?;
         Ok(changed > 0)
     }
 
@@ -3367,6 +3393,7 @@ pub(crate) mod tests {
 
     pub(crate) fn message(chat: &str, id: &str, timestamp: i64, from_me: bool) -> Message {
         Message {
+            withdrawn: false,
             id: id.into(),
             chat: chat.into(),
             sender: if from_me { "me@s.whatsapp.net" } else { chat }.into(),
@@ -3402,6 +3429,29 @@ pub(crate) mod tests {
         );
         notice.content = Content::DisappearingTimer { seconds: 86_400 };
         notice
+    }
+
+    #[test]
+    fn only_a_message_still_there_can_be_kept_as_deleted() {
+        let archive = Archive::in_memory().unwrap();
+        let chat = "12025550123@s.whatsapp.net";
+        for id in ["kept", "gone"] {
+            archive
+                .insert_message(&message(chat, id, 100, false), None)
+                .unwrap();
+        }
+        archive
+            .set_content(chat, "gone", &Content::Revoked, false)
+            .unwrap();
+
+        assert!(archive.set_withdrawn(chat, "kept").unwrap());
+        assert!(!archive.set_withdrawn(chat, "kept").unwrap());
+        assert!(!archive.set_withdrawn(chat, "gone").unwrap());
+        assert!(!archive.set_withdrawn(chat, "missing").unwrap());
+
+        let kept = archive.message(chat, "kept").unwrap().unwrap();
+        assert!(kept.withdrawn && kept.deleted_for_everyone());
+        assert_eq!(kept.content, Content::text("message kept"));
     }
 
     #[test]
@@ -6229,6 +6279,7 @@ mod sticker_tests {
     /// Builds a synthetic archived sticker fixture for local-path preservation tests.
     fn sticker(chat: &str, id: &str, timestamp: i64, path: Option<&str>) -> Message {
         Message {
+            withdrawn: false,
             id: id.into(),
             chat: chat.into(),
             sender: chat.into(),
@@ -6409,6 +6460,7 @@ mod media_path_tests {
     /// Builds a synthetic archived picture fixture for local-path preservation tests.
     fn picture(id: &str) -> Message {
         Message {
+            withdrawn: false,
             id: id.into(),
             chat: "a@s.whatsapp.net".into(),
             sender: "a@s.whatsapp.net".into(),

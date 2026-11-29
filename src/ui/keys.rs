@@ -576,7 +576,7 @@ fn message_keys(app: &mut App, ctx: &egui::Context, chat: &str, id: &str) -> Vec
                 actions.push(Action::OpenMessageMenu(id.to_owned()));
             }
         } else if take_plain(input, Key::R) {
-            if view::can_reply(&message.content) {
+            if !message.withdrawn && view::can_reply(&message.content) {
                 actions.push(Action::Reply(id.to_owned()));
                 actions.push(Action::FocusComposer);
             }
@@ -586,13 +586,13 @@ fn message_keys(app: &mut App, ctx: &egui::Context, chat: &str, id: &str) -> Vec
             // The quote's jump: the list moves to the replied message, once
             // for a key held down.
             actions.push(view::quote_key_action(quoted));
-        } else if take_plain(input, Key::E) {
+        } else if take_plain(input, Key::E) && !message.withdrawn {
             actions.push(view::open_reaction_picker_action(chat, id, true));
         } else if take_plain(input, Key::C) {
             let names = |mention: &str| app.mention_name(mention);
             actions.extend(view::copy_key_action(message, &names));
         } else if take_plain(input, Key::F) {
-            if crate::app::can_select(&message.content) {
+            if crate::app::can_select_message(message) {
                 actions.push(view::forward_action(chat, id));
             }
         } else if take_delete(input, Modifiers::SHIFT) {
@@ -1227,6 +1227,7 @@ mod tests {
         let conversation = app.conversations.entry(chat.clone()).or_default();
         for (index, (id, content)) in messages.into_iter().enumerate() {
             conversation.messages.push(crate::model::Message {
+                withdrawn: false,
                 id: id.into(),
                 chat: chat.clone(),
                 sender: chat.clone(),

@@ -80,6 +80,7 @@ mod tests {
             .archive
             .insert_message(
                 &Message {
+                    withdrawn: false,
                     id: "old-star".into(),
                     chat: PEER.into(),
                     sender: PEER.into(),

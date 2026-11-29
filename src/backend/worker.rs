@@ -906,6 +906,14 @@ fn behind_a_search(queued: Vec<Command>) -> BehindASearch {
     sorted
 }
 
+const KEEP_REVOKED_KEY: &str = "keep_revoked";
+
+/// The saved "Keep deleted messages", on until turned off. A failed read
+/// keeps messages too: that loses nothing.
+fn keep_revoked_at_start(archive: &Archive) -> bool {
+    !matches!(archive.meta(KEEP_REVOKED_KEY), Ok(Some(saved)) if saved == "off")
+}
+
 /// Runs the protocol worker, receiving commands and waking the interface for emitted events.
 pub async fn run(
     dirs: AccountDirs,
@@ -999,6 +1007,9 @@ pub async fn run(
     };
     let (link_previews_disabled, link_previews_unknown) =
         link_preview_setting::link_previews_at_start(archive.link_previews_disabled());
+    // Read before anything arrives: deletions queued while the app was closed
+    // are the first thing it hears.
+    let keep_revoked = keep_revoked_at_start(&archive);
     // Likewise only contacts synced before first names were kept lack them.
     let first_names_recovered = archive
         .meta(contact_names::FIRST_NAMES_RECOVERED)
@@ -1086,6 +1097,7 @@ pub async fn run(
         phone_unarchive_unread,
         link_previews_disabled,
         link_previews_unknown,
+        keep_revoked,
         link_previews_reading: false,
         preview_fetch: None,
         online_wanted: false,
@@ -1758,6 +1770,8 @@ struct Worker {
     link_previews_disabled: bool,
     /// The phone has not said yet, so its setting is read from a snapshot.
     link_previews_unknown: bool,
+    /// "Keep deleted messages": a deletion by someone else only marks.
+    keep_revoked: bool,
     /// That read is running.
     link_previews_reading: bool,
     /// The composer's page fetch in flight; a newer request aborts it.
@@ -1979,7 +1993,8 @@ struct ParsedChat {
     /// Whether the phone reports more available history.
     more_on_phone: Option<bool>,
     messages: Vec<ParsedMessage>,
-    revoked: Vec<String>,
+    /// Deleted messages, each with whether this account deleted it.
+    revoked: Vec<(String, bool)>,
     poll_updates: Vec<HistoryPollUpdate>,
     reactions: Vec<HistoryReaction>,
     clips: Vec<HistoryClip>,
@@ -5430,18 +5445,10 @@ impl Worker {
             };
             match protocol.r#type {
                 Some(Type::REVOKE) => {
-                    let old = self.archive.message(&chat, &target).ok().flatten();
                     // A late answer to an edit sent from here must not
                     // replace what the phone did since.
                     self.edits.remove(&(chat.clone(), target.clone()));
-                    if let Ok(true) =
-                        self.archive
-                            .set_content(&chat, &target, &Content::Revoked, false)
-                    {
-                        self.emit_message(&chat, &target);
-                        self.emit_chat(&chat);
-                        self.media_changed(&chat, old.as_ref().map(|old| &old.content), None);
-                    }
+                    self.apply_revoke(&chat, &target, from_me);
                 }
                 Some(Type::MESSAGE_EDIT) => {
                     self.edits.remove(&(chat.clone(), target.clone()));
@@ -5536,6 +5543,7 @@ impl Worker {
         let quoted = self.quoted_of(base);
         let mentions = self.mentions_of(&recorded_mention_ids(base));
         let row = Message {
+            withdrawn: false,
             id: info.id.to_string(),
             chat: chat.clone(),
             sender,
@@ -6099,6 +6107,7 @@ impl Worker {
             return;
         }
         let row = Message {
+            withdrawn: false,
             id: info.id.to_string(),
             chat,
             sender,
@@ -6773,6 +6782,7 @@ impl Worker {
                     .filter(|_| !group && (read || message.status == Delivery::Delivered));
                 let read_at = first(|receipt| receipt.read_timestamp).filter(|_| !group && read);
                 let mut row = Message {
+                    withdrawn: false,
                     id: message.id,
                     chat: id.clone(),
                     sender,
@@ -6828,10 +6838,9 @@ impl Worker {
                     existed = true;
                     row.content.keep_local_paths(&existing.content);
                     keep_live_location_notice(&mut row.content, &existing);
+                    row.withdrawn = existing.withdrawn;
                     // A repeated original must not undo a later edit or revoke.
-                    if (existing.edited && !row.edited)
-                        || matches!(existing.content, Content::Revoked)
-                    {
+                    if (existing.edited && !row.edited) || existing.deleted_for_everyone() {
                         row.content = existing.content.clone();
                         row.edited = existing.edited;
                         row.quoted = existing.quoted;
@@ -6931,14 +6940,17 @@ impl Worker {
                     &update.update,
                 );
             }
-            for revoked in chat.revoked {
-                if self
-                    .archive
-                    .message(&id, &revoked)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|old| old.content.listable())
-                {
+            for (revoked, by_me) in chat.revoked {
+                let old = self.archive.message(&id, &revoked).ok().flatten();
+                if !by_me && (self.keep_revoked || old.as_ref().is_some_and(|old| old.withdrawn)) {
+                    if self.keep_revoked
+                        && matches!(self.archive.set_withdrawn(&id, &revoked), Ok(true))
+                    {
+                        self.emit_message(&id, &revoked);
+                    }
+                    continue;
+                }
+                if old.is_some_and(|old| old.content.listable()) {
                     media_changed_in.insert(id.clone());
                 }
                 let _ = self
@@ -7681,6 +7693,15 @@ impl Worker {
                 let _ = self.fetch_older(chat, explicit, false);
             }
             Command::ReloadHistory { chat, message } => self.reload_history(chat, message),
+            Command::SetKeepRevoked(on) => {
+                self.keep_revoked = on;
+                if let Err(error) = self
+                    .archive
+                    .set_meta(KEEP_REVOKED_KEY, if on { "on" } else { "off" })
+                {
+                    log::warn!("could not save Keep deleted messages: {error}");
+                }
+            }
             Command::SetHistoryPrefetch { on, focused } => {
                 self.prefetch.configure(on, focused);
             }
@@ -9747,7 +9768,7 @@ impl Worker {
             .message(source, id)
             .map_err(|_| unavailable)?
             .ok_or(unavailable)?;
-        if matches!(row.content, Content::Revoked) {
+        if row.deleted_for_everyone() {
             return Err(unavailable);
         }
         let raw = self.archive.raw(source, id).map_err(|_| unavailable)?;
@@ -9868,6 +9889,7 @@ impl Worker {
         let mentions = self.mentions_of(&mentions);
         let id = client.generate_message_id().into_string();
         let row = Message {
+            withdrawn: false,
             id: id.clone(),
             chat: chat.clone(),
             sender: self.me(),
@@ -9981,6 +10003,7 @@ impl Worker {
         let expiration = self.apply_ephemeral(&chat, &mut message);
         let id = client.generate_message_id().into_string();
         let row = Message {
+            withdrawn: false,
             id: id.clone(),
             chat: chat.clone(),
             sender: self.me(),
@@ -10237,15 +10260,17 @@ impl Worker {
             ));
             return None;
         };
-        if matches!(
-            source.content,
-            Content::Revoked
-                | Content::Unsupported { .. }
-                | Content::PhoneOnly { .. }
-                | Content::Poll { .. }
-                | Content::Interactive { .. }
-                | Content::DisappearingTimer { .. }
-        ) {
+        if source.withdrawn
+            || matches!(
+                source.content,
+                Content::Revoked
+                    | Content::Unsupported { .. }
+                    | Content::PhoneOnly { .. }
+                    | Content::Poll { .. }
+                    | Content::Interactive { .. }
+                    | Content::DisappearingTimer { .. }
+            )
+        {
             self.emit(Event::Error("This message cannot be forwarded".to_owned()));
             return None;
         }
@@ -11714,6 +11739,37 @@ impl Worker {
                 ));
                 RemovalHere::Failed
             }
+        }
+    }
+
+    /// Applies a deletion for everyone that arrived from WhatsApp. With
+    /// "Keep deleted messages" on, one somebody else made only marks the
+    /// message. One made by this account, here or on another device, always
+    /// removes it.
+    fn apply_revoke(&mut self, chat: &str, target: &str, by_me: bool) {
+        if self.keep_revoked && !by_me {
+            match self.archive.set_withdrawn(chat, target) {
+                Ok(true) => {
+                    self.emit_message(chat, target);
+                    self.emit_chat(chat);
+                }
+                Ok(false) => {}
+                Err(error) => log::warn!("could not keep a deleted message: {error}"),
+            }
+            return;
+        }
+        let old = self.archive.message(chat, target).ok().flatten();
+        // Already kept: turning the setting off does not erase it later.
+        if old.as_ref().is_some_and(|old| old.withdrawn) && !by_me {
+            return;
+        }
+        if let Ok(true) = self
+            .archive
+            .set_content(chat, target, &Content::Revoked, false)
+        {
+            self.emit_message(chat, target);
+            self.emit_chat(chat);
+            self.media_changed(chat, old.as_ref().map(|old| &old.content), None);
         }
     }
 
@@ -14555,6 +14611,7 @@ pub(super) async fn file_outbound(
         prepared.thumbnail
     };
     let row = Message {
+        withdrawn: false,
         id,
         chat: chat.to_owned(),
         sender: me.to_owned(),
@@ -14786,7 +14843,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
             if protocol.r#type == Some(wa::message::protocol_message::Type::REVOKE)
                 && let Some(target) = protocol.key.as_option().and_then(|key| key.id.clone())
             {
-                revoked.push(target);
+                revoked.push((target, from_me));
             }
             continue;
         }
@@ -15719,6 +15776,7 @@ mod tests {
     /// Builds a synthetic message carrying protocol quote context for parser regression tests.
     fn message_quoting(sender: &str, sender_name: Option<&str>) -> Message {
         Message {
+            withdrawn: false,
             id: "message".into(),
             chat: "15550001111@s.whatsapp.net".into(),
             sender: "15550001111@s.whatsapp.net".into(),
@@ -19232,6 +19290,7 @@ mod tests {
     #[test]
     fn forwarded_rows_keep_content_but_reset_conversation_state() {
         let source = Message {
+            withdrawn: false,
             id: "source".into(),
             chat: "one@s.whatsapp.net".into(),
             sender: "one@s.whatsapp.net".into(),
@@ -20733,6 +20792,7 @@ mod receipt_tests {
             phone_unarchive_unread: false,
             link_previews_disabled: false,
             link_previews_unknown: false,
+            keep_revoked: false,
             link_previews_reading: false,
             preview_fetch: None,
             online_wanted: false,
@@ -20919,6 +20979,7 @@ mod receipt_tests {
 
     pub(super) fn own_message(id: &str, timestamp: i64) -> Message {
         Message {
+            withdrawn: false,
             id: id.into(),
             chat: PEER.into(),
             sender: ME.into(),
@@ -21578,6 +21639,87 @@ mod receipt_tests {
         ));
         let raw = worker.archive.raw(PEER, "protected").unwrap().unwrap();
         assert!(wa::Message::decode_from_slice(&raw).unwrap().is_view_once());
+    }
+
+    /// A history entry that deletes `target` for everyone.
+    fn history_revoke(target: &str, from_me: bool) -> wa::HistorySyncMsg {
+        let mut proto = wa::Message::default();
+        proto.protocol_message = MessageField::some({
+            let mut protocol = wa::message::ProtocolMessage::default();
+            protocol.r#type = Some(wa::message::protocol_message::Type::REVOKE);
+            protocol.key = MessageField::some({
+                let mut key = wa::MessageKey::default();
+                key.id = Some(target.into());
+                key
+            });
+            protocol
+        });
+        history_entry(PEER, "revoke", from_me, None, proto, Vec::new(), None)
+    }
+
+    fn original(id: &str) -> wa::HistorySyncMsg {
+        let text = wa::Message::text("Original fixture");
+        history_entry(PEER, id, false, None, text, Vec::new(), None)
+    }
+
+    #[test]
+    fn a_deletion_by_someone_else_keeps_the_message_when_asked() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        worker.keep_revoked = true;
+        file_history_entries(&mut worker, vec![original("kept")]);
+
+        worker.apply_revoke(PEER, "kept", false);
+
+        let row = worker.archive.message(PEER, "kept").unwrap().unwrap();
+        assert_eq!(row.content, Content::text("Original fixture"));
+        assert!(row.withdrawn);
+
+        // Turning the setting off later does not erase what was kept.
+        worker.keep_revoked = false;
+        worker.apply_revoke(PEER, "kept", false);
+        file_history_entries(&mut worker, vec![history_revoke("kept", false)]);
+        let row = worker.archive.message(PEER, "kept").unwrap().unwrap();
+        assert_eq!(row.content, Content::text("Original fixture"));
+        assert!(row.withdrawn);
+    }
+
+    #[test]
+    fn a_deletion_removes_the_message_when_not_kept_or_made_by_us() {
+        for (keep, by_me) in [(false, false), (true, true), (false, true)] {
+            let (mut worker, _events, _inbox, _wa) = worker();
+            worker.keep_revoked = keep;
+            file_history_entries(&mut worker, vec![original("gone")]);
+
+            worker.apply_revoke(PEER, "gone", by_me);
+
+            let row = worker.archive.message(PEER, "gone").unwrap().unwrap();
+            assert_eq!(row.content, Content::Revoked, "{keep} {by_me}");
+            assert!(!row.withdrawn);
+        }
+    }
+
+    #[test]
+    fn history_sync_keeps_a_deleted_message_through_later_replays() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        worker.keep_revoked = true;
+        file_history_entries(&mut worker, vec![original("kept")]);
+        file_history_entries(&mut worker, vec![history_revoke("kept", false)]);
+        // A later sync sends the deleted message as it was, or as a stub.
+        file_history_entries(&mut worker, vec![original("kept")]);
+
+        let row = worker.archive.message(PEER, "kept").unwrap().unwrap();
+        assert_eq!(row.content, Content::text("Original fixture"));
+        assert!(row.withdrawn);
+    }
+
+    #[test]
+    fn keeping_deleted_messages_is_on_until_turned_off() {
+        let (worker, _events, _inbox, _wa) = worker();
+        assert!(keep_revoked_at_start(&worker.archive));
+        worker.archive.set_meta(KEEP_REVOKED_KEY, "off").unwrap();
+        assert!(!keep_revoked_at_start(&worker.archive));
+        worker.archive.set_meta(KEEP_REVOKED_KEY, "on").unwrap();
+        assert!(keep_revoked_at_start(&worker.archive));
     }
 
     #[test]

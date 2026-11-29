@@ -1059,6 +1059,7 @@ impl Worker {
             entry.caller.clone().unwrap_or_else(|| entry.chat.clone())
         };
         let message = Message {
+            withdrawn: false,
             id,
             chat: entry.chat.clone(),
             sender,

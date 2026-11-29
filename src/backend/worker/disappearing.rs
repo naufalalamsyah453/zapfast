@@ -330,6 +330,7 @@ impl Worker {
             return;
         }
         let notice = Message {
+            withdrawn: false,
             id: id.to_owned(),
             chat: chat.to_owned(),
             sender,
