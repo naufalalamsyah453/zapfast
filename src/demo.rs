@@ -24578,6 +24578,29 @@ mod long_chat_tests {
         frame_output(app, ctx, events).shapes
     }
 
+    /// A chosen emoji category stays lit once the grid has jumped to it,
+    /// and not the recent one the grid opened on.
+    #[test]
+    fn the_emoji_tabs_follow_a_jump_to_a_category() {
+        let mut app = app();
+        apply_flags(&mut app, Some("picker"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let lit = |ctx: &egui::Context| {
+            let id = egui::Id::new(("emoji-visible", "emoji-grid"));
+            ctx.data(|data| data.get_temp::<Option<&'static str>>(id))
+                .flatten()
+        };
+        for _ in 0..3 {
+            frame(&mut app, &ctx, Vec::new());
+        }
+        app.emoji_jump = Some("People & Body");
+        for _ in 0..3 {
+            frame(&mut app, &ctx, Vec::new());
+        }
+        assert_eq!(lit(&ctx), Some("People & Body"));
+    }
+
     /// A trackpad scroll by `delta` points. Steps under 8 points apply at
     /// once; a larger wheel step would be smoothed over several frames.
     fn wheel(delta: f32) -> Vec<egui::Event> {

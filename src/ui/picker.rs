@@ -805,7 +805,8 @@ fn emoji_grid(
     });
     // `show_rows` must use the same zero spacing as the grid.
     ui.spacing_mut().item_spacing = Vec2::ZERO;
-    let scroll_id = ui.make_persistent_id(scroll_salt);
+    // The id `ScrollArea` keeps its offset under: it hashes the salt wrapped.
+    let scroll_id = ui.make_persistent_id(egui::IdSalt::new(scroll_salt));
     let mut grid = egui::ScrollArea::vertical()
         .id_salt(scroll_salt)
         .auto_shrink([false, false]);
@@ -838,21 +839,7 @@ fn emoji_grid(
         };
         grid = grid.vertical_scroll_offset(target.max(0.0));
     }
-    let offset =
-        egui::scroll_area::State::load(ui.ctx(), scroll_id).map_or(0.0, |state| state.offset.y);
-    let visible_index = (offset / row_height).floor() as usize;
-    let visible_label = rows
-        .iter()
-        .take(visible_index.saturating_add(1).min(rows.len()))
-        .rev()
-        .find_map(|row| match row {
-            Row::Header(label) => Some(*label),
-            Row::Emoji { .. } => None,
-        });
-    ui.ctx().data_mut(|data| {
-        data.insert_temp(egui::Id::new(("emoji-visible", scroll_salt)), visible_label);
-    });
-    grid.show_rows(ui, row_height, rows.len(), |ui, range| {
+    let shown = grid.show_rows(ui, row_height, rows.len(), |ui, range| {
         for row in &rows[range] {
             match row {
                 Row::Header(label) => {
@@ -918,7 +905,25 @@ fn emoji_grid(
             }
         }
     });
+    // Read after drawing, so the tabs follow a jump in the same frame.
+    let visible_label = label_at(&rows, shown.state.offset.y, row_height);
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(egui::Id::new(("emoji-visible", scroll_salt)), visible_label);
+    });
     picked
+}
+
+/// The category at the top of the grid when scrolled down by `offset`.
+fn label_at(rows: &[Row], offset: f32, row_height: f32) -> Option<&'static str> {
+    // An offset a fraction short of a row, after rounding to pixels, is that row.
+    let top = ((offset + 1.0) / row_height).floor() as usize;
+    rows.iter()
+        .take(top.saturating_add(1))
+        .rev()
+        .find_map(|row| match row {
+            Row::Header(label) => Some(*label),
+            Row::Emoji { .. } => None,
+        })
 }
 
 #[cfg(test)]
@@ -937,6 +942,16 @@ mod emoji_tests {
         assert_eq!(page[tabs], "🎉");
         assert_eq!(page[tabs + 1], "😀");
         assert_eq!(page.len(), tabs + FIRST_PAGE);
+    }
+
+    #[test]
+    fn the_lit_category_is_the_one_scrolled_to() {
+        let rows = rows_for("", &["👍".into()], 8, "Recent");
+        assert_eq!(label_at(&rows, 0.0, CELL), Some("Recent"));
+        let people = header_row(&rows, "People & Body").unwrap() as f32 * CELL;
+        assert_eq!(label_at(&rows, people, CELL), Some("People & Body"));
+        assert_eq!(label_at(&rows, people - 0.4, CELL), Some("People & Body"));
+        assert_ne!(label_at(&rows, people - CELL, CELL), Some("People & Body"));
     }
 
     #[test]
