@@ -326,7 +326,7 @@ fn overview(app: &mut App, ui: &mut egui::Ui, id: &str, overlay: bool) {
 
 /// Opens a profile picture in the image viewer. It belongs to no message, so
 /// the viewer has no album of a chat to browse from it.
-fn view_photo(picture: &std::path::Path) -> Action {
+pub(super) fn view_photo(picture: &std::path::Path) -> Action {
     Action::PreviewImage {
         path: picture.to_path_buf(),
         chat: String::new(),
@@ -2199,14 +2199,21 @@ fn group_photo(
         .on_hover_text(label.as_ref());
     ui.ctx()
         .data_mut(|data| data.insert_temp(group_photo_id(), response.rect));
+    let view = crate::i18n::gettext(app.locale, "View photo");
     let change = crate::i18n::gettext(app.locale, "Change photo");
     let remove = crate::i18n::gettext(app.locale, "Remove photo");
-    let width = widgets::menu_width(ui, &[change.as_ref(), remove.as_ref()], true);
+    let width = widgets::menu_width(ui, &[view.as_ref(), change.as_ref(), remove.as_ref()], true);
     let mut chosen = None;
     egui::Popup::menu(&response)
         .width(width)
         .frame(widgets::menu_frame(&palette))
         .show(|ui| {
+            if let Some(picture) = picture
+                && widgets::menu_item(ui, &palette, Some(Icon::Eye), &view)
+            {
+                chosen = Some(view_photo(picture));
+                ui.close();
+            }
             if widgets::menu_item(ui, &palette, Some(Icon::Image), &change) {
                 chosen = Some(Action::PickGroupPicture(id.to_owned()));
                 ui.close();

@@ -917,6 +917,11 @@ WhatsApp account, **Chat** opens a private conversation with it and, if the
 person is not already in ZapFast's contacts, **Add** saves them, adding them to
 your phone's contacts if you chose that for the last contact you added. A card with only a local number shows the number.
 
+**Development builds** save a profile photo to this computer. Click the photo
+in the contact or group details, or choose **View photo** from a group's photo
+menu or from your own photo in **Settings**, then **Save as…** at the top of the
+viewer.
+
 The contact or group details, opened from the chat header or by right-clicking
 a chat in the list, show a chat's disappearing-messages timer, or **Off** once
 it has been turned off. Click the timer to choose **Off**, **24 hours**,
