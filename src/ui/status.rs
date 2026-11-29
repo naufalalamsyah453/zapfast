@@ -620,6 +620,20 @@ fn start_button(
     .inner
 }
 
+/// The cross and words on an update its author deleted.
+fn withdrawn_mark(ui: &mut egui::Ui, locale: crate::i18n::Locale) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+    // Lighter than the palette's red: the header lies over the picture.
+    let red = Color32::from_rgb(255, 120, 120);
+    theme::paint_icon(ui, Icon::CircleX, rect, 14.0, red);
+    widgets::rich_text(
+        ui,
+        &gettext(locale, "Deleted by its author"),
+        theme::regular(11.5),
+        Color32::from_gray(190),
+    );
+}
+
 /// The menu entries that save a status to this computer. They wait for the
 /// media to arrive.
 fn downloads(app: &mut App, ui: &mut egui::Ui, item: &Item) {
@@ -715,7 +729,9 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, item: &Item) {
                 pos2(full.center().x, full.bottom() - 30.0),
                 vec2((full.width() - 80.0).clamp(180.0, 720.0), 44.0),
             );
-            let replies = !app.is_own_status(item) && app.status_replies_allowed();
+            let replies = !item.withdrawn
+                && !app.is_own_status(item)
+                && app.status_replies_allowed();
             if !replies {
                 app.status_picker = None;
             }
@@ -797,12 +813,17 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, item: &Item) {
                         );
                         ui.vertical(|ui| {
                             widgets::rich_text(ui, &name, theme::regular(14.0), Color32::WHITE);
-                            widgets::rich_text(
-                                ui,
-                                &crate::util::moment_stamp(locale, item.timestamp),
-                                theme::regular(11.5),
-                                Color32::from_gray(190),
-                            );
+                            ui.horizontal(|ui| {
+                                widgets::rich_text(
+                                    ui,
+                                    &crate::util::moment_stamp(locale, item.timestamp),
+                                    theme::regular(11.5),
+                                    Color32::from_gray(190),
+                                );
+                                if item.withdrawn {
+                                    withdrawn_mark(ui, locale);
+                                }
+                            });
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let more = button(
@@ -1021,6 +1042,8 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, item: &Item) {
                         ui.label(RichText::new(views).color(Color32::WHITE));
                     });
                 });
+            } else if item.withdrawn {
+                // There is nothing to answer on an update its author deleted.
             } else if !replies {
                 ui.scope_builder(
                     egui::UiBuilder::new()

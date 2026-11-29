@@ -136,7 +136,9 @@ and the other people still delete it. A deletion you make, on any of your
 devices, removes the message as usual. ZapFast can only keep a message it had
 already received: one deleted before it reached this computer cannot be
 recovered. Turning the setting off keeps what was already kept; use **Delete
-for me** to remove it.
+for me** to remove it. A status its author deletes is kept the same way, until
+it would have expired: the viewer shows a cross and **Deleted by its author**,
+and offers no reply.
 
 **Delete chat** and **Clear chat** already sync in 0.19.0, as described under
 [Chats](#chats).
@@ -609,6 +611,9 @@ hidden. Other people's updates appear once your blocklist has loaded after
 connecting, so someone blocked since their update was saved never shows; your
 own updates show straight away. **More options > Hide updates from this contact** hides that contact's
 updates for this session; **Show hidden updates** restores them.
+
+**Development builds** can keep an update its author deletes; see **Keep
+deleted messages** above.
 
 **Saving.** **Development builds** save a status from the viewer's **More
 options** menu once it has loaded: **Download** for a photo or voice update,

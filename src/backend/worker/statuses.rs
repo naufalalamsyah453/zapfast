@@ -162,6 +162,7 @@ struct SavedDetails {
     audience: Option<(Vec<String>, crate::status::AudienceMode)>,
     viewers: Vec<crate::status::Viewer>,
     seen: bool,
+    withdrawn: bool,
 }
 
 impl Worker {
@@ -201,6 +202,7 @@ impl Worker {
                 .status_posts
                 .seen
                 .contains(&(entry.item.sender.clone(), entry.item.id.clone())),
+            withdrawn: entry.item.withdrawn,
         })
         .ok()?;
         Some(crate::archive::StatusRecord {
@@ -377,6 +379,7 @@ impl Worker {
                         .and_then(|text| text.background_argb),
                     backdrop: status_backdrop(&raw),
                     content,
+                    withdrawn: details.withdrawn,
                 },
                 raw: Arc::new(raw),
                 token: self.status_posts.sequence,
@@ -765,6 +768,7 @@ impl Worker {
                     media.path = path;
                 }
                 let item = Item {
+                    withdrawn: false,
                     backdrop: status_backdrop(&sent.message),
                     id: sent.message_id.to_string(),
                     sender: self.me(),
@@ -971,6 +975,7 @@ impl Worker {
         let Some(entry) = self.status_posts.entries.iter().find(|entry| {
             entry.item.sender == sender
                 && entry.item.id == id
+                && !entry.item.withdrawn
                 && entry.item.alive(crate::util::now())
         }) else {
             return refuse(self, "This status is no longer available");
@@ -1121,6 +1126,7 @@ impl Worker {
         let Some(entry) = self.status_posts.entries.iter().find(|entry| {
             entry.item.sender == sender
                 && entry.item.id == id
+                && !entry.item.withdrawn
                 && entry.item.alive(crate::util::now())
         }) else {
             return refuse(self, "This status is no longer available");
@@ -1397,6 +1403,9 @@ impl Worker {
             if protocol.r#type == Some(wa::message::protocol_message::Type::REVOKE)
                 && let Some(id) = protocol.key.as_option().and_then(|key| key.id.as_deref())
             {
+                if self.keep_deleted_status(&sender, id) {
+                    return;
+                }
                 // Remembered so a late delivery cannot restore the update; bounded per
                 // author first (see `Posts::revoke`), and the archive keeps it too.
                 self.status_posts
@@ -1441,6 +1450,7 @@ impl Worker {
         };
         let (sender, id) = key;
         let item = Item {
+            withdrawn: false,
             backdrop: status_backdrop(raw),
             id: id.clone(),
             sender: sender.clone(),
@@ -1466,6 +1476,30 @@ impl Worker {
         self.trim_statuses();
         self.save_status_record(&sender, &id);
         self.emit_statuses();
+    }
+
+    /// Marks an update its author deleted instead of removing it, when deleted
+    /// messages are kept. One already kept stays; our own deletions never are.
+    fn keep_deleted_status(&mut self, sender: &str, id: &str) -> bool {
+        if sender == self.me() || self.is_me(sender) {
+            return false;
+        }
+        let keep = self.keep_revoked;
+        let Some(entry) = self
+            .status_posts
+            .entries
+            .iter_mut()
+            .find(|entry| entry.item.sender == sender && entry.item.id == id)
+            .filter(|entry| keep || entry.item.withdrawn)
+        else {
+            return false;
+        };
+        if !entry.item.withdrawn {
+            entry.item.withdrawn = true;
+            self.save_status_record(sender, id);
+            self.emit_statuses();
+        }
+        true
     }
 
     pub(super) fn download_status(&mut self, sender: &str, id: &str) {
@@ -1827,6 +1861,39 @@ mod tests {
             1,
             "a deleted update stays deleted after restart and late history"
         );
+    }
+
+    #[test]
+    fn a_status_its_author_deletes_stays_marked_when_deleted_messages_are_kept() {
+        let (mut worker, _events, _commands, _runtime) = super::super::receipt_tests::worker();
+        let me = "15550009999@s.whatsapp.net";
+        let now = crate::util::now();
+        worker.me_pn = Some(me.into());
+        worker.keep_revoked = true;
+        worker.ingest_status_history(vec![history_post(AUTHOR, "peer", false, now)]);
+        // Restored from the archive, as it is when ZapFast has just opened.
+        worker.status_posts = Posts::default();
+        worker.restore_statuses();
+
+        worker.ingest_status(&revoke("peer"), &info(AUTHOR, "revoke", now));
+        assert!(worker.status_posts.entries[0].item.withdrawn);
+
+        // The mark survives a restart, and a replay with the setting off.
+        worker.keep_revoked = false;
+        worker.status_posts = Posts::default();
+        worker.restore_statuses();
+        worker.ingest_status(&revoke("peer"), &info(AUTHOR, "again", now));
+        assert_eq!(worker.status_posts.entries.len(), 1);
+        assert!(worker.status_posts.entries[0].item.withdrawn);
+        assert_eq!(worker.archive.saved_statuses(now).unwrap().len(), 1);
+
+        // Our own deletion removes the update even while others' are kept.
+        worker.keep_revoked = true;
+        worker.ingest_status_history(vec![history_post(me, "own", true, now)]);
+        let mut own = info(me, "own-revoke", now);
+        own.source.is_from_me = true;
+        worker.ingest_status(&revoke("own"), &own);
+        assert_eq!(worker.status_posts.entries.len(), 1);
     }
 
     #[test]

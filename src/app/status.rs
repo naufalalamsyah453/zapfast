@@ -213,11 +213,9 @@ impl App {
         let Some((sender, id)) = self.status_selected.clone() else {
             return;
         };
-        if !self
-            .statuses
-            .iter()
-            .any(|item| item.sender == sender && item.id == id && self.can_view_status(item))
-        {
+        if !self.statuses.iter().any(|item| {
+            !item.withdrawn && item.sender == sender && item.id == id && self.can_view_status(item)
+        }) {
             return;
         }
         let is_reaction = reaction.is_some();
@@ -241,11 +239,9 @@ impl App {
         let Some((sender, id)) = self.status_selected.clone() else {
             return;
         };
-        if !self
-            .statuses
-            .iter()
-            .any(|item| item.sender == sender && item.id == id && self.can_view_status(item))
-        {
+        if !self.statuses.iter().any(|item| {
+            !item.withdrawn && item.sender == sender && item.id == id && self.can_view_status(item)
+        }) {
             return;
         }
         self.status_reply_busy = true;

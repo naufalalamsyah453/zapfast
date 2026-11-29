@@ -2687,14 +2687,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     let now = crate::util::now();
                     let photo = sample_files(app).0;
                     app.statuses = vec![
-                        crate::status::Item { id: "photo-status".into(), sender: SAMPLES[0].id.into(), name: None,
+                        crate::status::Item { withdrawn: false, id: "photo-status".into(), sender: SAMPLES[0].id.into(), name: None,
                             timestamp: now - 120, backdrop: crate::status::blurred_backdrop(stock::SPACEWALK.bytes), background: None,
                             content: Content::Image { caption: Some("A different perspective 🌍".into()),
                                 media: Media { mime: "image/jpeg".into(), size: 1000, width: Some(900), height: Some(1200), album: None, path: Some(photo.clone()), state: Default::default() }, motion: None } },
-                        crate::status::Item { id: "text-status".into(), sender: SAMPLES[2].id.into(), name: None,
+                        crate::status::Item { withdrawn: false, id: "text-status".into(), sender: SAMPLES[2].id.into(), name: None,
                             timestamp: now - 300, backdrop: None, background: Some(0xff325c51),
                             content: Content::Text { text: "A little fresh air, a good book, and no plans for the afternoon. 🌿\n\nSee you outside!".into(), preview: None } },
-                        crate::status::Item { id: "video-status".into(), sender: SAMPLES[0].id.into(), name: None,
+                        crate::status::Item { withdrawn: false, id: "video-status".into(), sender: SAMPLES[0].id.into(), name: None,
                             timestamp: now - 600, backdrop: crate::status::blurred_backdrop(&sample_thumbnail(0)), background: None,
                             content: Content::Video { caption: Some("A short walk".into()), seconds: Some(5), gif: false, note: false,
                                 media: Media { mime: "video/mp4".into(), size: 1000, width: Some(640), height: Some(360), album: None,
@@ -26129,30 +26129,7 @@ mod call_surface_tests {
         let shown = labels(&mut app, &ctx);
 
         assert!(shown.contains(&"Save as…".to_owned()), "{shown:?}");
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1180.0, 780.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                let ctx = ui.ctx().clone();
-                app.background_frame(&ctx);
-                app.frame_ui(ui);
-            },
-        );
-        output.textures_delta.clear();
-        // Plain text, the title included, is a node's value.
-        let text: Vec<String> = output
-            .platform_output
-            .accesskit_update
-            .expect("accessibility tree")
-            .nodes
-            .iter()
-            .filter_map(|(_, node)| node.value().map(str::to_owned))
-            .collect();
+        let text = texts(&mut app, &ctx);
         assert!(text.contains(&"Profile photo".to_owned()), "{text:?}");
         assert!(
             !text
@@ -26161,6 +26138,67 @@ mod call_surface_tests {
                 .any(|line| line.contains("12025550123")),
             "{text:?}"
         );
+    }
+
+    /// A kept update says its author deleted it, and offers no reply.
+    #[test]
+    fn a_deleted_status_is_marked_and_offers_no_reply() {
+        let shown = |withdrawn: bool| {
+            let mut app = app();
+            apply_flags(&mut app, Some("status-photo"));
+            for item in &mut app.statuses {
+                item.withdrawn = withdrawn;
+            }
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            ctx.enable_accesskit();
+            let controls = labels(&mut app, &ctx);
+            (texts(&mut app, &ctx), controls)
+        };
+        let replies = |(text, controls): &(Vec<String>, Vec<String>)| {
+            controls.contains(&"React to status".to_owned())
+                || text.iter().any(|line| line.starts_with("Replies are off"))
+        };
+
+        let kept = shown(true);
+
+        assert!(replies(&shown(false)), "an update offers a reply");
+        assert!(!replies(&kept), "{kept:?}");
+        assert!(
+            kept.0.contains(&"Deleted by its author".to_owned()),
+            "{kept:?}"
+        );
+    }
+
+    /// The plain text three frames publish: a text node's words are its value.
+    fn texts(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+        let mut text = Vec::new();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            text = output
+                .platform_output
+                .accesskit_update
+                .expect("accessibility tree")
+                .nodes
+                .iter()
+                .filter_map(|(_, node)| node.value().map(str::to_owned))
+                .collect();
+        }
+        text
     }
 
     /// The demo with a group's chat open, ready to read its header's labels.

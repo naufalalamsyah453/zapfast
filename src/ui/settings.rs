@@ -607,7 +607,7 @@ fn sections(app: &App) -> Vec<Section> {
         translated(locale, "Keep deleted messages"),
         translated(
             locale,
-            "A message someone deletes for everyone stays on this computer, marked with a cross.",
+            "A message or status someone deletes for everyone stays on this computer, marked with a cross.",
         ),
         |settings| &mut settings.keep_revoked,
     );

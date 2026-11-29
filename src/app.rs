@@ -14184,6 +14184,7 @@ mod tests {
         let (mut app, _commands) = two_accounts(directory.path());
         let ctx = egui::Context::default();
         let item = crate::status::Item {
+            withdrawn: false,
             id: "one".into(),
             sender: "15550002222@s.whatsapp.net".into(),
             name: None,
@@ -28800,6 +28801,7 @@ mod status_tests {
 
     fn item() -> crate::status::Item {
         crate::status::Item {
+            withdrawn: false,
             id: "post".into(),
             sender: "15550002222@s.whatsapp.net".into(),
             name: Some("Ada".into()),
