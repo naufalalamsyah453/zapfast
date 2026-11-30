@@ -276,9 +276,13 @@ fn live(
     let controls_row = bottom_row(ui, area, CONTROL, |ui| controls(ui, app, call, palette));
     if app.call_devices_open && call.phase.is_live() {
         let above = area.with_max_y(controls_row.top() - 20.0);
-        bottom_row(ui, above, PICKER_HEIGHT, |ui| {
+        let pickers = bottom_row(ui, above, PICKER_HEIGHT, |ui| {
             devices(ui, app, call, palette)
         });
+        if call.video {
+            let above = area.with_max_y(pickers.top() - 8.0);
+            framing_plate(ui, app, call, palette, above);
+        }
     }
 }
 
@@ -656,6 +660,99 @@ fn devices(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palett
     app.actions.extend(actions);
 }
 
+/// The height of one line of the camera's framing.
+const FRAMING_ROW: f32 = 30.0;
+
+/// The lines the framing takes: the switch, and its three sliders once on.
+fn framing_height(app: &App) -> f32 {
+    let rows = if app.settings.camera_portrait {
+        4.0
+    } else {
+        1.0
+    };
+    rows * FRAMING_ROW
+}
+
+/// The camera's framing over the call screen, at the bottom of `above`.
+fn framing_plate(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    call: &CallUpdate,
+    palette: &Palette,
+    above: Rect,
+) -> Rect {
+    let size = vec2(300.0_f32.min(above.width()), framing_height(app) + 12.0);
+    let plate = Rect::from_min_size(
+        egui::pos2(above.center().x - size.x / 2.0, above.bottom() - size.y),
+        size,
+    );
+    ui.painter()
+        .rect_filled(plate, CornerRadius::same(12), palette.surface);
+    // Clicks between the controls stay on the plate.
+    ui.interact(
+        plate,
+        egui::Id::unique(SURFACE).with("framing"),
+        egui::Sense::click_and_drag(),
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(plate.shrink2(vec2(12.0, 6.0))),
+        |ui| ui.vertical(|ui| framing_rows(ui, app, call, palette)),
+    );
+    plate
+}
+
+/// Whether our picture goes upright, and which part of the camera's it keeps.
+/// Our own preview in the corner shows what is sent.
+fn framing_rows(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palette) {
+    let locale = app.locale;
+    let before = app.settings.camera_framing();
+    let settings = &mut app.settings;
+    ui.scope(|ui| {
+        let room = ui.available_width();
+        let spacing = ui.spacing_mut();
+        spacing.item_spacing.y = 2.0;
+        spacing.button_padding.y = 2.0;
+        spacing.interact_size.y = FRAMING_ROW - spacing.item_spacing.y;
+        // Room beside the rail for the longest name. The picture itself shows
+        // each value's effect, so none is written out.
+        spacing.slider_width = (room - 110.0).clamp(60.0, 110.0);
+        // The box and the rails would vanish into the plate in its own colour.
+        ui.visuals_mut().widgets.inactive.bg_fill = palette.surface_active;
+        ui.checkbox(
+            &mut settings.camera_portrait,
+            gettext(locale, "Portrait video").as_ref(),
+        );
+        if !settings.camera_portrait {
+            return;
+        }
+        let rows = [
+            egui::Slider::new(&mut settings.camera_zoom, 100..=crate::camera::MAX_ZOOM)
+                .text(gettext(locale, "Zoom").as_ref()),
+            egui::Slider::new(&mut settings.camera_across, 0..=100)
+                .text(gettext(locale, "Left to right").as_ref()),
+            egui::Slider::new(&mut settings.camera_down, 0..=100)
+                .text(gettext(locale, "Top to bottom").as_ref()),
+        ];
+        for slider in rows {
+            ui.add(slider.show_value(false));
+        }
+    });
+    let framing = app.settings.camera_framing();
+    if framing == before {
+        return;
+    }
+    let switched = framing.portrait != before.portrait;
+    // At once, so a camera opened again below reads the new choice.
+    crate::camera::set_framing(framing);
+    app.actions.push(Action::SettingsChanged);
+    // Opening the camera again lets it give a picture of the size the new
+    // shape is best cut from.
+    if switched && call.camera_on {
+        app.actions
+            .push(Action::SetCallCameraDevice(call.camera.clone()));
+    }
+}
+
 /// The width of one device picker, and the height of the row they make.
 const PICKER: f32 = 200.0;
 const PICKER_HEIGHT: f32 = 60.0;
@@ -968,6 +1065,10 @@ fn group_live(
             devices(ui, app, call, palette)
         });
         bottom = pickers.top() - 16.0;
+        if call.video {
+            let above = area.with_max_y(pickers.top() - 8.0);
+            bottom = framing_plate(ui, app, call, palette, above).top() - 12.0;
+        }
     }
     // What moved under the call, between the tiles and the controls.
     let notes_height = notes_height(call);
@@ -1308,6 +1409,59 @@ fn call_texture(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths::AppDirs;
+    use crate::settings::Settings;
+
+    fn app() -> (App, tempfile::TempDir) {
+        let root = tempfile::tempdir().unwrap();
+        let (app, _) = App::headless(AppDirs::under(root.path()), Settings::default());
+        (app, root)
+    }
+
+    /// The switch is saved, and opens the camera again so it can give a
+    /// picture the upright slice is cut from.
+    #[test]
+    fn turning_portrait_video_on_saves_it_and_reopens_the_camera() {
+        let (mut app, _root) = app();
+        crate::demo::call_sample(&mut app, false, true);
+        let call = app.call.clone().expect("a call");
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 200.0));
+        let palette = app.palette;
+        // The checkbox is the first line.
+        let at = egui::pos2(8.0, 8.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![],
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| framing_rows(ui, &mut app, &call, &palette),
+            );
+            output.textures_delta.clear();
+        }
+
+        assert!(app.settings.camera_portrait);
+        assert!(app.actions.contains(&Action::SettingsChanged));
+        assert!(
+            app.actions
+                .contains(&Action::SetCallCameraDevice(call.camera.clone()))
+        );
+        crate::camera::set_framing(crate::camera::Framing::default());
+    }
 
     #[test]
     fn tiles_fill_the_room_without_overlapping() {

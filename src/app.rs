@@ -10527,6 +10527,7 @@ impl App {
         self.apply_actions(ctx);
         self.sync_chat_export_permission();
         self.sync_prefetch();
+        crate::camera::set_framing(self.settings.camera_framing());
         self.hold_media();
         self.follow_receipts();
         self.sync_badge();

@@ -9,6 +9,8 @@
 //! both read. A camera is opened, read and dropped on one thread: the
 //! platforms' capture objects are not all `Send`.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 /// A pixel layout this module converts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pixel {
@@ -59,17 +61,123 @@ pub fn cameras() -> Vec<(String, String)> {
     cameras
 }
 
+/// The most a portrait picture is zoomed in, in percent.
+pub const MAX_ZOOM: u16 = 300;
+
+/// How our own picture is framed before it is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Framing {
+    /// Send an upright 9:16 slice of the camera's picture, which fills the
+    /// screen of a phone held upright.
+    pub portrait: bool,
+    /// How far the slice is zoomed in, from 100 to [`MAX_ZOOM`] percent.
+    pub zoom: u16,
+    /// Where the slice sits in the room left over, in percent: 0 at the left,
+    /// 100 at the right.
+    pub across: u8,
+    /// The same from the top, 0, to the bottom, 100.
+    pub down: u8,
+}
+
+impl Default for Framing {
+    fn default() -> Self {
+        Self {
+            portrait: false,
+            zoom: 100,
+            across: 50,
+            down: 50,
+        }
+    }
+}
+
+impl Framing {
+    const fn pack(self) -> u64 {
+        (self.portrait as u64) << 32
+            | (self.zoom as u64) << 16
+            | (self.across as u64) << 8
+            | self.down as u64
+    }
+
+    fn unpack(bits: u64) -> Self {
+        Self {
+            portrait: bits >> 32 & 1 == 1,
+            zoom: (bits >> 16) as u16,
+            across: (bits >> 8) as u8,
+            down: bits as u8,
+        }
+    }
+}
+
+/// The framing in use, which the capture thread reads between frames. It is
+/// one choice for the machine's camera, whichever account is calling.
+static FRAMING: AtomicU64 = AtomicU64::new(
+    Framing {
+        portrait: false,
+        zoom: 100,
+        across: 50,
+        down: 50,
+    }
+    .pack(),
+);
+
+/// Frames every picture read from now on.
+pub fn set_framing(framing: Framing) {
+    FRAMING.store(framing.pack(), Ordering::Relaxed);
+}
+
+/// The framing last set.
+pub fn framing() -> Framing {
+    Framing::unpack(FRAMING.load(Ordering::Relaxed))
+}
+
+/// The part of a `source` picture that a portrait framing keeps, as left,
+/// top, width and height, all even.
+pub fn crop_area(source: (usize, usize), framing: Framing) -> (usize, usize, usize, usize) {
+    let (width, height) = source;
+    // The largest 9:16 slice there is.
+    let (full_width, full_height) = if width * 16 > height * 9 {
+        (height * 9 / 16, height)
+    } else {
+        (width, width * 16 / 9)
+    };
+    let zoom = usize::from(framing.zoom.clamp(100, MAX_ZOOM));
+    let even = |value: usize| (value / 2 * 2).max(2);
+    let crop_width = even(full_width * 100 / zoom).min(width);
+    let crop_height = even(full_height * 100 / zoom).min(height);
+    let place = |room: usize, percent: u8| room * usize::from(percent.min(100)) / 100 / 2 * 2;
+    (
+        place(width - crop_width, framing.across),
+        place(height - crop_height, framing.down),
+        crop_width,
+        crop_height,
+    )
+}
+
 /// One open camera, delivering YUV 4:2:0 frames of [`Source::size`].
 pub struct Source {
     camera: backend::Camera,
     /// The size frames are delivered at, both sides even.
     size: (usize, usize),
+    /// The most a delivered frame may measure.
+    budget: (usize, usize),
 }
 
 impl Source {
     /// Opens the camera `id` (the first one when `None`) in the mode that
     /// best fits `budget` at `fps`.
     pub fn open(id: Option<&str>, budget: (usize, usize), fps: u32) -> Result<Self, String> {
+        Self::open_within(id, budget, budget, fps)
+    }
+
+    /// As [`Source::open`], asking the camera for a mode that best fits
+    /// `wanted` while still delivering within `budget`: a slice cut from a
+    /// larger picture keeps more of its detail.
+    pub fn open_within(
+        id: Option<&str>,
+        wanted: (usize, usize),
+        budget: (usize, usize),
+        fps: u32,
+    ) -> Result<Self, String> {
         let id = match id {
             Some(id) => id.to_owned(),
             None => {
@@ -80,7 +188,7 @@ impl Source {
                     .0
             }
         };
-        let camera = backend::Camera::open(&id, budget, fps)?;
+        let camera = backend::Camera::open(&id, wanted, fps)?;
         let mode = camera.mode();
         let size = fit_even((mode.width as usize, mode.height as usize), budget);
         log::info!(
@@ -92,13 +200,33 @@ impl Source {
             size.0,
             size.1
         );
-        Ok(Self { camera, size })
+        Ok(Self {
+            camera,
+            size,
+            budget,
+        })
     }
 
     /// The largest size frames are delivered at, both sides even: the camera's own shape within
     /// the budget it was opened with.
     pub fn size(&self) -> (usize, usize) {
         self.size
+    }
+
+    /// The largest size frames are delivered at under `framing`: [`Source::size`],
+    /// or the shape of the portrait slice. Zooming and moving the slice leave
+    /// it alone.
+    pub fn framed_size(&self, framing: Framing) -> (usize, usize) {
+        if !framing.portrait {
+            return self.size;
+        }
+        let mode = self.camera.mode();
+        let whole = Framing {
+            portrait: true,
+            ..Framing::default()
+        };
+        let (_, _, width, height) = crop_area((mode.width as usize, mode.height as usize), whole);
+        fit_even((width, height), self.budget)
     }
 
     /// The camera's own frame rate, as the driver granted it. A camera that would not say is
@@ -111,9 +239,10 @@ impl Source {
     }
 
     /// Waits for the next frame and writes it into `out` as YUV 4:2:0 of `size`: the Y plane,
-    /// then U, then V. `size` is [`Source::size`] or a smaller size of the same shape, which is how
-    /// a call sends a smaller picture when its path carries less.
-    pub fn read(&mut self, out: &mut [u8], size: (usize, usize)) -> Read {
+    /// then U, then V. `size` is [`Source::framed_size`] under the same `framing`, or a smaller
+    /// size of the same shape, which is how a call sends a smaller picture when its path carries
+    /// less.
+    pub fn read(&mut self, out: &mut [u8], size: (usize, usize), framing: Framing) -> Read {
         let mut taken = None;
         let converted = self.camera.read(|pixel, data, width, height, stride| {
             taken = Some(std::time::Instant::now());
@@ -124,7 +253,12 @@ impl Source {
             let Some(picture) = picture else {
                 return false;
             };
-            picture.scale_into(size, out);
+            if framing.portrait {
+                let area = crop_area((picture.width, picture.height), framing);
+                picture.cropped(area).scale_into(size, out);
+            } else {
+                picture.scale_into(size, out);
+            }
             true
         });
         match converted {
@@ -223,6 +357,28 @@ pub struct I420 {
 }
 
 impl I420 {
+    /// The part of the picture at `area` (left, top, width, height), which
+    /// lies inside it and has even sides.
+    pub fn cropped(&self, area: (usize, usize, usize, usize)) -> I420 {
+        let (left, top, width, height) = area;
+        let cut = |plane: &[u8], stride: usize, left, top, width: usize, height| {
+            plane
+                .chunks_exact(stride)
+                .skip(top)
+                .take(height)
+                .flat_map(|row| row[left..left + width].iter().copied())
+                .collect::<Vec<u8>>()
+        };
+        let chroma = self.width / 2;
+        I420 {
+            width,
+            height,
+            y: cut(&self.y, self.width, left, top, width, height),
+            u: cut(&self.u, chroma, left / 2, top / 2, width / 2, height / 2),
+            v: cut(&self.v, chroma, left / 2, top / 2, width / 2, height / 2),
+        }
+    }
+
     /// Writes the picture at `size` into `out` (Y, U, V), nearest sample.
     pub fn scale_into(&self, size: (usize, usize), out: &mut [u8]) {
         let (width, height) = size;
@@ -901,7 +1057,7 @@ mod tests {
         let mut decoder = openh264::decoder::Decoder::new().unwrap();
         for _ in 0..3 {
             assert!(matches!(
-                source.read(&mut frame, (width, height)),
+                source.read(&mut frame, (width, height), Framing::default()),
                 Read::Frame(_)
             ));
             let (y, chroma) = frame.split_at(width * height);
@@ -923,6 +1079,69 @@ mod tests {
         eprintln!(
             "Captured, encoded and decoded 3 YU12 frames at {width}x{height}; no images saved"
         );
+    }
+
+    #[test]
+    fn a_portrait_framing_keeps_an_upright_slice() {
+        let portrait = Framing {
+            portrait: true,
+            ..Framing::default()
+        };
+        // The middle of a landscape camera, as tall as it is.
+        assert_eq!(crop_area((1280, 720), portrait), (438, 0, 404, 720));
+        assert_eq!(crop_area((1920, 1080), portrait), (656, 0, 606, 1080));
+        // A camera held upright keeps its whole picture.
+        assert_eq!(crop_area((720, 1280), portrait), (0, 0, 720, 1280));
+        // The slice moves to either side and stays inside.
+        let at = |across, down, zoom| {
+            crop_area(
+                (1280, 720),
+                Framing {
+                    zoom,
+                    across,
+                    down,
+                    ..portrait
+                },
+            )
+        };
+        assert_eq!(at(0, 50, 100), (0, 0, 404, 720));
+        assert_eq!(at(100, 50, 100), (876, 0, 404, 720));
+        assert_eq!(at(100, 100, 200), (1078, 360, 202, 360));
+        // Values out of range stay within the picture.
+        assert_eq!(at(255, 255, 0), (876, 0, 404, 720));
+        assert_eq!(at(0, 0, 900), at(0, 0, MAX_ZOOM));
+    }
+
+    #[test]
+    fn cropping_takes_the_same_part_of_every_plane() {
+        let picture = I420 {
+            width: 4,
+            height: 4,
+            y: (0..16).collect(),
+            u: vec![20, 21, 22, 23],
+            v: vec![30, 31, 32, 33],
+        };
+        assert_eq!(
+            picture.cropped((2, 2, 2, 2)),
+            I420 {
+                width: 2,
+                height: 2,
+                y: vec![10, 11, 14, 15],
+                u: vec![23],
+                v: vec![33],
+            }
+        );
+    }
+
+    #[test]
+    fn a_framing_survives_being_packed() {
+        let framing = Framing {
+            portrait: true,
+            zoom: 275,
+            across: 3,
+            down: 99,
+        };
+        assert_eq!(Framing::unpack(framing.pack()), framing);
     }
 
     #[test]

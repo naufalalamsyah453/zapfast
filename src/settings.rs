@@ -470,6 +470,14 @@ pub struct Settings {
     /// The hint bar under the composer, hidden with its × and shown again
     /// from the Keyboard shortcuts dialog.
     pub show_shortcut_hints: bool,
+    /// Send our camera's picture upright, as a phone would.
+    pub camera_portrait: bool,
+    /// How far the upright picture is zoomed in, in percent.
+    pub camera_zoom: u16,
+    /// Where the upright picture is cut from, in percent from the left.
+    pub camera_across: u8,
+    /// The same from the top.
+    pub camera_down: u8,
     /// Recently used emoji, newest first.
     pub recent_emoji: Vec<String>,
     /// Emoji reaction usage on this device, most-used first (recent breaks ties).
@@ -576,6 +584,10 @@ impl Default for Settings {
             wallpaper_image: None,
             last_chat: None,
             show_shortcut_hints: true,
+            camera_portrait: false,
+            camera_zoom: 100,
+            camera_across: 50,
+            camera_down: 50,
             recent_emoji: Vec::new(),
             reaction_emoji: Vec::new(),
             giphy_key: String::new(),
@@ -624,6 +636,16 @@ pub const BUILT_IN_GIPHY_KEY: Option<&str> = match option_env!("ZAPFAST_GIPHY_KE
 };
 
 impl Settings {
+    /// How our camera's picture is framed in a video call.
+    pub fn camera_framing(&self) -> crate::camera::Framing {
+        crate::camera::Framing {
+            portrait: self.camera_portrait,
+            zoom: self.camera_zoom,
+            across: self.camera_across,
+            down: self.camera_down,
+        }
+    }
+
     pub fn wallpaper_color_for(&self, dark: bool) -> WallpaperColor {
         if dark {
             self.dark_wallpaper_color
