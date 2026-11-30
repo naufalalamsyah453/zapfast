@@ -32,13 +32,25 @@ pub(super) fn take_quit(input: &mut egui::InputState) -> bool {
     quit
 }
 
-/// The camera covers the window: Escape closes it, and Enter takes the
-/// photo unless a button has the focus, which Enter presses instead.
+/// The camera covers the window: Escape calls a countdown off, or else closes
+/// the camera, and Enter takes the photo unless a button has the focus, which
+/// Enter presses instead. An open list of choices takes both for itself.
 fn camera_keys(app: &mut App, ctx: &egui::Context) {
+    if egui::Popup::is_any_open(ctx) {
+        return;
+    }
+    let counting = app
+        .camera
+        .as_ref()
+        .is_some_and(|camera| camera.seconds_left(std::time::Instant::now()).is_some());
     let on_button = on_overlay_button(ctx, super::viewfinder::area_id());
     ctx.input_mut(|input| {
         if input.consume_key(Modifiers::NONE, Key::Escape) {
-            app.actions.push(Action::CloseCamera);
+            app.actions.push(if counting {
+                Action::TakePhoto
+            } else {
+                Action::CloseCamera
+            });
         } else if !on_button && input.consume_key(Modifiers::NONE, Key::Enter) {
             app.actions.push(Action::TakePhoto);
         }

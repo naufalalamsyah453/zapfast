@@ -470,6 +470,10 @@ pub struct Settings {
     /// The hint bar under the composer, hidden with its × and shown again
     /// from the Keyboard shortcuts dialog.
     pub show_shortcut_hints: bool,
+    /// The camera photos are taken with; the first one when unset.
+    pub photo_camera: Option<String>,
+    /// The seconds the camera counts down before a photo, 0 for none.
+    pub photo_countdown: u8,
     /// Recently used emoji, newest first.
     pub recent_emoji: Vec<String>,
     /// Emoji reaction usage on this device, most-used first (recent breaks ties).
@@ -576,6 +580,8 @@ impl Default for Settings {
             wallpaper_image: None,
             last_chat: None,
             show_shortcut_hints: true,
+            photo_camera: None,
+            photo_countdown: 0,
             recent_emoji: Vec::new(),
             reaction_emoji: Vec::new(),
             giphy_key: String::new(),

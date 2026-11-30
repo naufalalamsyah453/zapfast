@@ -6812,6 +6812,40 @@ impl App {
         self.pending_view_once = false;
     }
 
+    /// Stages the camera's current frame as a photo and opens the cropper on
+    /// it, closing the camera.
+    fn capture_photo(&mut self, ctx: &egui::Context) {
+        // A camera that stopped keeps its last frame: not one to take.
+        let frame = self
+            .camera
+            .as_ref()
+            .filter(|camera| camera.error().is_none())
+            .and_then(crate::camera::Viewfinder::frame);
+        if let Some(frame) = frame
+            && self.open_chat.is_some()
+            && self.open_chat == self.camera_chat
+        {
+            self.camera = None;
+            let [width, height] = frame.size;
+            // Mirrored, as the viewfinder showed it. Camera frames
+            // are opaque, so premultiplied is straight.
+            let rgba = frame
+                .pixels
+                .chunks_exact(width)
+                .flat_map(|row| row.iter().rev())
+                .flat_map(|pixel| pixel.to_array())
+                .collect();
+            let id = self.stage(Pending::Picture {
+                width,
+                height,
+                rgba: std::sync::Arc::new(rgba),
+                texture: None,
+            });
+            self.focus_composer = true;
+            self.apply(Action::EditPicture(id), ctx);
+        }
+    }
+
     /// Adds files to the open chat's composer.
     fn stage_files(&mut self, paths: Vec<PathBuf>) {
         self.stage_all(paths.into_iter().map(Pending::File));
@@ -8498,7 +8532,11 @@ impl App {
                     self.picker = None;
                     // The composer would keep Enter from taking the photo.
                     ctx.memory_mut(|memory| memory.stop_text_input());
-                    self.camera = Some(crate::camera::Viewfinder::open(ctx.clone()));
+                    self.camera = Some(crate::camera::Viewfinder::open(
+                        ctx.clone(),
+                        self.settings.photo_camera.clone(),
+                        Vec::new(),
+                    ));
                     self.camera_chat = self.open_chat.clone();
                 }
             }
@@ -8507,34 +8545,34 @@ impl App {
                 self.refocus_composer(ctx);
             }
             Action::TakePhoto => {
-                // A camera that stopped keeps its last frame: not one to take.
-                let frame = self
-                    .camera
-                    .as_ref()
-                    .filter(|camera| camera.error().is_none())
-                    .and_then(crate::camera::Viewfinder::frame);
-                if let Some(frame) = frame
-                    && self.open_chat.is_some()
-                    && self.open_chat == self.camera_chat
+                let seconds = self.settings.photo_countdown;
+                if let Some(camera) = self.camera.as_mut()
+                    // Pressed again while counting, the shutter calls it off.
+                    && !camera.cancel_countdown()
                 {
-                    self.camera = None;
-                    let [width, height] = frame.size;
-                    // Mirrored, as the viewfinder showed it. Camera frames
-                    // are opaque, so premultiplied is straight.
-                    let rgba = frame
-                        .pixels
-                        .chunks_exact(width)
-                        .flat_map(|row| row.iter().rev())
-                        .flat_map(|pixel| pixel.to_array())
-                        .collect();
-                    let id = self.stage(Pending::Picture {
-                        width,
-                        height,
-                        rgba: std::sync::Arc::new(rgba),
-                        texture: None,
-                    });
-                    self.focus_composer = true;
-                    self.apply(Action::EditPicture(id), ctx);
+                    if seconds == 0 {
+                        self.capture_photo(ctx);
+                    } else if camera.error().is_none() && camera.frame().is_some() {
+                        camera.count_down(seconds, Instant::now());
+                    }
+                }
+            }
+            Action::SetPhotoCamera(id) => {
+                if self.settings.photo_camera != id {
+                    self.settings.photo_camera.clone_from(&id);
+                    self.mark_settings_dirty();
+                    if let Some(camera) = &self.camera {
+                        let listed = camera.cameras();
+                        self.camera =
+                            Some(crate::camera::Viewfinder::open(ctx.clone(), id, listed));
+                    }
+                }
+            }
+            Action::SetPhotoCountdown(seconds) => {
+                self.settings.photo_countdown = seconds;
+                self.mark_settings_dirty();
+                if let Some(camera) = self.camera.as_mut() {
+                    camera.cancel_countdown();
                 }
             }
             Action::SetComposerTools(open) => {
@@ -10555,6 +10593,12 @@ impl App {
         // the chat it was opened in: leaving either, however, ends the camera.
         if self.window_hidden || self.open_chat != self.camera_chat {
             self.camera = None;
+        }
+        if let Some(camera) = self.camera.as_mut()
+            && camera.is_due(Instant::now())
+        {
+            camera.cancel_countdown();
+            self.capture_photo(ctx);
         }
         self.tick_login_item();
         // Nobody reads behind the lock screen: messages stay unread, the
@@ -23317,6 +23361,55 @@ mod tests {
         assert!(app.pending.is_empty());
         app.background_frame(&ctx);
         assert!(app.camera.is_none());
+    }
+
+    /// With a countdown the shutter waits, a second press calls it off, and
+    /// the photo is taken once the time is up.
+    #[test]
+    fn a_countdown_delays_the_photo_and_can_be_called_off() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let chat = "15550002222@s.whatsapp.net";
+        app.chats
+            .push(Chat::new(chat.into(), "Camera fixture".into()));
+        app.open_chat = Some(chat.into());
+        app.camera_chat = app.open_chat.clone();
+        app.camera = Some(crate::camera::Viewfinder::showing(
+            egui::ColorImage::filled([4, 2], egui::Color32::RED),
+        ));
+        app.apply(Action::SetPhotoCountdown(10), &ctx);
+        app.apply(Action::TakePhoto, &ctx);
+        app.background_frame(&ctx);
+        assert!(app.pending.is_empty(), "the photo waits");
+        let left = |app: &App| {
+            app.camera
+                .as_ref()
+                .and_then(|camera| camera.seconds_left(Instant::now()))
+        };
+        assert!(left(&app).is_some());
+        app.apply(Action::TakePhoto, &ctx);
+        assert_eq!(left(&app), None, "a second press calls it off");
+        // A countdown that ran out is taken with the next frame.
+        let camera = app.camera.as_mut().expect("a camera");
+        camera.count_down(0, Instant::now());
+        app.background_frame(&ctx);
+        assert!(app.camera.is_none());
+        assert_eq!(app.pending.len(), 1);
+    }
+
+    /// The chosen camera is saved, and the open one gives way to it.
+    #[test]
+    fn choosing_a_camera_saves_it_and_opens_it() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        app.camera = Some(crate::camera::Viewfinder::showing(
+            egui::ColorImage::filled([4, 2], egui::Color32::RED),
+        ));
+        app.apply(Action::SetPhotoCamera(Some("fixture".into())), &ctx);
+        assert_eq!(app.settings.photo_camera.as_deref(), Some("fixture"));
+        assert!(app.settings_dirty);
+        let camera = app.camera.as_ref().expect("a camera");
+        assert!(camera.frame().is_none(), "another camera is opening");
     }
 
     /// Closing the camera stages nothing.

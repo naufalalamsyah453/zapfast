@@ -626,6 +626,7 @@ fn devices(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palett
             current: call.microphone.as_deref(),
             devices: &microphones,
             palette,
+            width: PICKER,
         }
         .show(ui, &mut actions, Action::SetCallMicrophone);
         ui.add_space(16.0);
@@ -637,6 +638,7 @@ fn devices(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palett
             current: call.speaker.as_deref(),
             devices: &speakers,
             palette,
+            width: PICKER,
         }
         .show(ui, &mut actions, Action::SetCallSpeaker);
         if call.video {
@@ -649,6 +651,7 @@ fn devices(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palett
                 current: call.camera.as_deref(),
                 devices: &cameras,
                 palette,
+                width: PICKER,
             }
             .show(ui, &mut actions, Action::SetCallCameraDevice);
         }
@@ -658,21 +661,22 @@ fn devices(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palett
 
 /// The width of one device picker, and the height of the row they make.
 const PICKER: f32 = 200.0;
-const PICKER_HEIGHT: f32 = 60.0;
+pub(crate) const PICKER_HEIGHT: f32 = 60.0;
 
 /// One device picker: its title with an icon, and what the machine has.
-struct Picker<'a> {
-    salt: &'a str,
-    icon: Icon,
-    title: &'a str,
-    default_label: &'a str,
-    current: Option<&'a str>,
-    devices: &'a [(String, String)],
-    palette: &'a Palette,
+pub(crate) struct Picker<'a> {
+    pub(crate) salt: &'a str,
+    pub(crate) icon: Icon,
+    pub(crate) title: &'a str,
+    pub(crate) default_label: &'a str,
+    pub(crate) current: Option<&'a str>,
+    pub(crate) devices: &'a [(String, String)],
+    pub(crate) palette: &'a Palette,
+    pub(crate) width: f32,
 }
 
 impl Picker<'_> {
-    fn show(
+    pub(crate) fn show(
         &self,
         ui: &mut egui::Ui,
         actions: &mut Vec<Action>,
@@ -689,14 +693,14 @@ impl Picker<'_> {
             .or_else(|| self.current.map(str::to_owned))
             .unwrap_or_else(|| self.default_label.to_owned());
         ui.vertical(|ui| {
-            ui.set_width(PICKER);
+            ui.set_width(self.width);
             ui.horizontal(|ui| {
                 theme::icon(ui, self.icon, 13.0, self.palette.secondary);
                 theme::text(ui, self.title, theme::medium(12.0), self.palette.secondary);
             });
             egui::ComboBox::from_id_salt(self.salt)
                 .selected_text(label)
-                .width(PICKER)
+                .width(self.width)
                 .truncate()
                 .show_ui(ui, |ui| {
                     if ui

@@ -3076,9 +3076,14 @@ pub enum Action {
     OpenCamera,
     /// Closes the camera without taking a photo.
     CloseCamera,
-    /// Stages the camera's current frame as a photo and opens the cropper
-    /// on it, closing the camera.
+    /// The shutter: stages the camera's current frame as a photo and opens
+    /// the cropper on it, closing the camera. With a countdown set it starts
+    /// the countdown instead, or calls a running one off.
     TakePhoto,
+    /// Chooses the camera photos are taken with, the first one for `None`.
+    SetPhotoCamera(Option<String>),
+    /// Sets the seconds counted down before a photo, 0 for none.
+    SetPhotoCountdown(u8),
     /// Opens or closes the composer tools menu.
     SetComposerTools(bool),
     SendFiles(Vec<PathBuf>),
