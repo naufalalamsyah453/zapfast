@@ -17953,19 +17953,29 @@ mod tests {
         render(&mut app, &ctx);
         let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());
         let id = crate::ui::conversation::bubble_id(sample_ids()[0], "ada-link");
-        let target = ctx
+        let bubble = ctx
             .data(|data| data.get_temp::<egui::Rect>(id.with("rect")))
-            .unwrap()
-            .expand(2.0);
-        let accent = app.palette.accent;
+            .unwrap();
+        let line = egui::epaint::PathStroke::new(
+            crate::ui::conversation::MENU_OUTLINE_WIDTH,
+            app.palette.accent,
+        );
+        // A line on the bubble's own edge: the same top and bottom, and
+        // wider only by the tail.
         let outline_count = |shapes: &[egui::epaint::ClippedShape]| {
             shapes
                 .iter()
                 .filter(|shape| {
-                    matches!(&shape.shape, egui::Shape::Rect(rect)
-                if rect.rect == target && rect.stroke.color == accent
-                    && rect.stroke.width == crate::theme::FOCUS_STROKE_WIDTH
-                    && rect.stroke_kind == egui::StrokeKind::Outside)
+                    let egui::Shape::Path(path) = &shape.shape else {
+                        return false;
+                    };
+                    let edge = egui::Rect::from_points(&path.points);
+                    path.closed
+                        && path.stroke == line
+                        && (edge.top() - bubble.top()).abs() < 0.01
+                        && (edge.bottom() - bubble.bottom()).abs() < 0.01
+                        && edge.expand(0.01).contains_rect(bubble)
+                        && edge.width() <= bubble.width() + crate::ui::widgets::TAIL_WIDTH + 0.01
                 })
                 .count()
         };

@@ -1633,6 +1633,65 @@ pub fn bubble_corners(tail: Option<Side>) -> CornerRadius {
     corners
 }
 
+/// The edge of a message bubble, tail included, clockwise on screen, for a
+/// line drawn right on it.
+pub fn bubble_outline(palette: &Palette, rect: Rect, tail: Option<Side>) -> Vec<egui::Pos2> {
+    if palette.bubbles == theme::BubbleStyle::Messages {
+        return messages_balloon(rect, tail, MESSAGES_SCALE);
+    }
+    /// Straight pieces in each rounded corner.
+    const STEPS: u8 = 8;
+    let corners = bubble_corners(tail);
+    let fit = rect.width().min(rect.height()) / 2.0;
+    let mut points = Vec::new();
+    // Clockwise from the top left. Each corner turns a quarter, starting at
+    // `from` quarter turns round from the positive x axis.
+    for (corner, radius, inward, from, side) in [
+        (rect.left_top(), corners.nw, vec2(1.0, 1.0), 2.0, Side::Left),
+        (
+            rect.right_top(),
+            corners.ne,
+            vec2(-1.0, 1.0),
+            3.0,
+            Side::Right,
+        ),
+        (
+            rect.right_bottom(),
+            corners.se,
+            vec2(-1.0, -1.0),
+            0.0,
+            Side::Right,
+        ),
+        (
+            rect.left_bottom(),
+            corners.sw,
+            vec2(1.0, -1.0),
+            1.0,
+            Side::Left,
+        ),
+    ] {
+        // The tail takes the top corner on its side: out along the top to
+        // its tip, and back down to the bubble's side.
+        if tail == Some(side) && corner.y == rect.top() {
+            let tip = corner - vec2(inward.x * TAIL_WIDTH, 0.0);
+            let foot = corner + vec2(0.0, TAIL_HEIGHT.min(rect.height()));
+            match side {
+                Side::Left => points.extend([foot, tip]),
+                Side::Right => points.extend([tip, foot]),
+            }
+            continue;
+        }
+        let radius = f32::from(radius).min(fit);
+        let centre = corner + inward * radius;
+        for step in 0..=STEPS {
+            let turn = from + f32::from(step) / f32::from(STEPS);
+            let angle = turn * std::f32::consts::FRAC_PI_2;
+            points.push(centre + radius * vec2(angle.cos(), angle.sin()));
+        }
+    }
+    points
+}
+
 /// A message bubble's backdrop: its soft shadow, its fill, and on the first
 /// message of a run a small tail at the top corner toward the sender, as the
 /// phone draws it. A handful of vertices; bubbles off screen are culled
@@ -2936,6 +2995,35 @@ mod tests {
                     .iter()
                     .any(|point| point.distance(tall.right_top() + vec2(-reach, 0.0)) < 1e-3)
             );
+        }
+    }
+
+    /// The line around a message lies on the bubble's edge: it fills the
+    /// bubble from top to bottom and side to side, and leaves it only to go
+    /// round the tail.
+    #[test]
+    fn a_bubble_outline_follows_the_edge_and_the_tail() {
+        let palette = Palette::dark();
+        let rect = Rect::from_min_size(pos2(20.0, 30.0), vec2(200.0, 48.0));
+        for (tail, left, right) in [
+            (None, 0.0, 0.0),
+            (Some(Side::Left), TAIL_WIDTH, 0.0),
+            (Some(Side::Right), 0.0, TAIL_WIDTH),
+        ] {
+            let outline = bubble_outline(&palette, rect, tail);
+            let edge = Rect::from_points(&outline);
+            let expected =
+                Rect::from_min_max(rect.min - vec2(left, 0.0), rect.max + vec2(right, 0.0));
+
+            assert!(
+                (edge.min - expected.min).length() < 1e-3,
+                "{tail:?} {edge:?}"
+            );
+            assert!(
+                (edge.max - expected.max).length() < 1e-3,
+                "{tail:?} {edge:?}"
+            );
+            assert!(twice_area(&outline) > 0.0, "{tail:?}: not clockwise");
         }
     }
 
