@@ -477,6 +477,14 @@ pub struct Settings {
     pub sidebar_animation: bool,
     /// How long that slide takes, in milliseconds.
     pub sidebar_animation_ms: u32,
+    /// Send our camera's picture upright, as a phone would.
+    pub camera_portrait: bool,
+    /// How far the upright picture is zoomed in, in percent.
+    pub camera_zoom: u16,
+    /// Where the upright picture is cut from, in percent from the left.
+    pub camera_across: u8,
+    /// The same from the top.
+    pub camera_down: u8,
     /// Recently used emoji, newest first.
     pub recent_emoji: Vec<String>,
     /// Emoji reaction usage on this device, most-used first (recent breaks ties).
@@ -585,6 +593,10 @@ impl Default for Settings {
             show_shortcut_hints: true,
             sidebar_animation: true,
             sidebar_animation_ms: 200,
+            camera_portrait: false,
+            camera_zoom: 100,
+            camera_across: 50,
+            camera_down: 50,
             recent_emoji: Vec::new(),
             reaction_emoji: Vec::new(),
             giphy_key: String::new(),
@@ -633,6 +645,16 @@ pub const BUILT_IN_GIPHY_KEY: Option<&str> = match option_env!("ZAPFAST_GIPHY_KE
 };
 
 impl Settings {
+    /// How our camera's picture is framed in a video call.
+    pub fn camera_framing(&self) -> crate::camera::Framing {
+        crate::camera::Framing {
+            portrait: self.camera_portrait,
+            zoom: self.camera_zoom,
+            across: self.camera_across,
+            down: self.camera_down,
+        }
+    }
+
     /// How long the chat list takes to slide, in seconds; zero with the
     /// animation off. A value edited by hand stays within one second.
     pub fn sidebar_slide_secs(&self) -> f32 {

@@ -42,6 +42,9 @@ const CAPTURE_LONG_SIDE: usize = TOP_TIER.long_side;
 const CAPTURE_SHORT_SIDE: usize = TOP_TIER.short_side;
 const TOP_TIER: crate::video_rate::Tier =
     crate::video_rate::TIERS[crate::video_rate::TIERS.len() - 1];
+/// The camera mode a portrait call asks for, to cut its slice from.
+const PORTRAIT_SOURCE: (usize, usize) = (1920, 1080);
+
 /// The largest the corner preview may be, in the same orientation as the capture. The preview is a
 /// thumbnail rather than the call, so it stays the size of one and costs nothing to draw.
 const PREVIEW_LONG_SIDE: usize = 320;
@@ -902,7 +905,15 @@ fn capture(
     // The camera's own shape decides the frame the encoder runs at, within the budget either way
     // round, so a portrait camera is encoded portrait.
     let budget = (CAPTURE_LONG_SIDE, CAPTURE_SHORT_SIDE);
-    let mut source = match crate::camera::Source::open(device.as_deref(), budget, VIDEO_FPS) {
+    let framing = crate::camera::framing();
+    // A portrait picture is a slice of the camera's, so it asks for a larger one.
+    let wanted = if framing.portrait {
+        PORTRAIT_SOURCE
+    } else {
+        budget
+    };
+    let opened = crate::camera::Source::open_within(device.as_deref(), wanted, budget, VIDEO_FPS);
+    let mut source = match opened {
         Ok(source) => source,
         Err(error) => {
             log::error!("[CALL] camera capture could not start: {error}");
@@ -910,7 +921,11 @@ fn capture(
             return;
         }
     };
-    let plan = SendPlan::new(source.size(), f64::from(source.fps()), controls.rate.load());
+    let plan = SendPlan::new(
+        source.framed_size(framing),
+        f64::from(source.fps()),
+        controls.rate.load(),
+    );
     let encoder = match CameraEncoder::new(&plan) {
         Ok(encoder) => encoder,
         Err(error) => {
@@ -923,7 +938,15 @@ fn capture(
     };
     // The camera and the encoder are both up: only now is a video call worth signaling.
     let _ = ready.send(Ok(()));
-    capture_frames(&mut source, controls, &timed, &ticks, plan, encoder);
+    capture_frames(
+        &mut source,
+        controls,
+        &timed,
+        &ticks,
+        plan,
+        encoder,
+        framing,
+    );
     source.stop();
 }
 
@@ -1107,6 +1130,7 @@ fn capture_frames(
     ticks: &async_channel::Sender<VideoTick>,
     mut plan: SendPlan,
     mut encoder: CameraEncoder,
+    mut framing: crate::camera::Framing,
 ) {
     let mut bytes = vec![0u8; plan.frame_len()];
     let mut clock = FrameClock::new(Instant::now(), plan.sent_fps());
@@ -1128,6 +1152,26 @@ fn capture_frames(
         if !controls.stopping.load(Ordering::Relaxed) {
             log::info!("[CALL] camera disabled");
             return;
+        }
+        // A new shape needs a new encoder; zooming and moving the slice do not.
+        let asked = crate::camera::framing();
+        let full = source.framed_size(asked);
+        if full == plan.full {
+            framing = asked;
+        } else {
+            let next = SendPlan::new(full, plan.camera_fps, plan.setting);
+            match CameraEncoder::new(&next) {
+                Ok(fresh) => {
+                    encoder = fresh;
+                    clock.respace(next.sent_fps());
+                    plan = next;
+                    framing = asked;
+                    bytes.resize(plan.frame_len(), 0);
+                    countdown = 0;
+                    log::info!("[CALL] camera framing changed, sending {}", plan.describe());
+                }
+                Err(error) => log::warn!("[CALL] the camera encoder could not restart: {error}"),
+            }
         }
         let wanted = controls.rate.load();
         if wanted.tier != plan.setting.tier {
@@ -1151,7 +1195,7 @@ fn capture_frames(
 
         let send = countdown == 0;
         let read = if send {
-            source.read(&mut bytes, plan.size)
+            source.read(&mut bytes, plan.size, framing)
         } else {
             source.skip()
         };
