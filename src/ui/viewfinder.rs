@@ -128,6 +128,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     .max_rect(choices)
                     .layout(egui::Layout::left_to_right(egui::Align::Min)),
                 |ui| {
+                    // In the light theme a box in the usual fill would vanish
+                    // into the window behind it.
+                    ui.visuals_mut().widgets.inactive.weak_bg_fill = palette.surface_active;
                     Picker {
                         salt: "viewfinder-camera",
                         icon: Icon::Video,
