@@ -6273,12 +6273,23 @@ fn bubble_frame(
     // Keep the target explicit for every menu action, not just the emoji
     // picker. Paint in the message layer so the menu itself remains above it.
     if open_now {
-        ui.painter().rect_stroke(
-            inner.response.rect.expand(2.0),
-            12.0,
-            Stroke::new(theme::FOCUS_STROKE_WIDTH, palette.accent),
-            egui::StrokeKind::Outside,
-        );
+        // On the bubble's own edge: a line standing off it is painted over by
+        // the message below and cuts across the tail.
+        let rect = inner.response.rect;
+        let stroke = Stroke::new(MENU_OUTLINE_WIDTH, palette.accent);
+        if fill == Color32::TRANSPARENT {
+            ui.painter().rect_stroke(
+                rect,
+                picture_radius(&palette, message).max(f32::from(widgets::BUBBLE_RADIUS)),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        } else {
+            ui.painter().add(egui::Shape::closed_line(
+                widgets::bubble_outline(&palette, rect, tail),
+                stroke,
+            ));
+        }
     }
     if reacting && !egui::Popup::is_id_open(ui.ctx(), bubble_id.with("popup")) {
         actions.push(Action::ClosePicker);
@@ -6288,6 +6299,9 @@ fn bubble_frame(
     // or a click to add to a selection would never register.
     inner.response.union(bubble)
 }
+
+/// The line around the message whose context menu is open.
+pub(crate) const MENU_OUTLINE_WIDTH: f32 = 1.5;
 
 /// Minimum shared width for cards inside message bubbles.
 const CARD_WIDTH: f32 = 320.0;
