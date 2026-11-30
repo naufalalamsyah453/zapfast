@@ -586,8 +586,9 @@ forward. Opening another chat, from the list, a notification or a new chat,
 floats a video call too, and leaves the keyboard in the chat. A locked chat's
 call never floats while its folder is closed. The window opens at the bottom
 right of the app where the desktop lets an app place it. Drag its picture or
-background to move it anywhere on the screen, and drag its bottom right corner
-to resize it; a double click on the corner puts the size back to its default.
+background to move it anywhere on the screen. **Development builds** resize it
+from any side or corner; a double click on the bottom right corner puts the size
+back to its default.
 The first button in its top left corner, or a double click on the window, goes
 back to the call screen and brings the app's window forward. The pin beside it
 keeps the window above the others where the desktop allows that, and a second
@@ -601,7 +602,8 @@ floating call stays over the chat instead; there Shift keeps the picture at
 are possible, closing the chat window during a floating video call opens a
 separate call window instead: the chat and its frame go away, and the call
 stays on screen. It can be resized and closed without changing the chat's size
-or opening the chat. Its first corner button, or a double click on it, brings
+or opening the chat. **Development builds** keep a pinned floating call above
+other windows when it moves to this window. Its first corner button, or a double click on it, brings
 the chat. Closing the call window, or waiting for the call to end, leaves
 ZapFast in the tray with the chat still closed; the tray opens the chat again.
 The in-app floating call leaves with the chat window. Closing the chat window

@@ -893,6 +893,9 @@ pub struct App {
     /// How long a pin change keeps reasserting the window's level, for desktops
     /// that miss a request made before the window is mapped.
     pub(crate) call_pip_level_until: Option<Instant>,
+    /// Since when a newly opened pinned window has been waiting to pin itself
+    /// again.
+    pub(crate) call_pip_repin: Option<Instant>,
     /// How long the floating window just minimized into keeps asking for the
     /// keyboard.
     pub(crate) call_pip_focus_until: Option<Instant>,
@@ -1819,6 +1822,7 @@ impl App {
             call_pip_pos: None,
             call_pip_on_top: false,
             call_pip_level_until: None,
+            call_pip_repin: None,
             call_pip_focus_until: None,
             call_pip_opening: None,
             call_pip_screen_pos: None,
@@ -2826,6 +2830,9 @@ impl App {
         self.wants_show = false;
         self.reopen = false;
         self.call_pip_level_until = None;
+        // The call's own window was asked for its level before it was shown.
+        self.call_pip_repin =
+            (self.window_kind == WindowKind::Call && self.call_pip_on_top).then(Instant::now);
         if self.window_kind == WindowKind::Chat {
             // A new chat window starts with nothing focused: a message list
             // that had focus in the last one does not hold the composer back.
