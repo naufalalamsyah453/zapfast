@@ -605,6 +605,8 @@ const PHOTO_BUDGET: (usize, usize) = (1920, 1080);
 /// camera go once the frame being read arrives.
 pub struct Viewfinder {
     shared: std::sync::Arc<Shared>,
+    /// When the photo asked for with a countdown is due.
+    due: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -612,6 +614,8 @@ struct Shared {
     stop: std::sync::atomic::AtomicBool,
     frame: std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>,
     error: std::sync::Mutex<Option<String>>,
+    /// The cameras the machine has, as ids and names.
+    cameras: std::sync::Mutex<Vec<(String, String)>>,
 }
 
 impl Shared {
@@ -626,18 +630,57 @@ impl Shared {
 }
 
 impl Viewfinder {
-    /// Opens the first camera; every frame it delivers repaints `repaint`.
-    pub fn open(repaint: egui::Context) -> Self {
-        let shared = std::sync::Arc::new(Shared::default());
+    /// Opens the camera `wanted`, or the first one when none is wanted or it
+    /// is gone; every frame it delivers repaints `repaint`. `listed` stands
+    /// for the machine's cameras until they are listed again.
+    pub fn open(
+        repaint: egui::Context,
+        wanted: Option<String>,
+        listed: Vec<(String, String)>,
+    ) -> Self {
+        let shared = std::sync::Arc::new(Shared {
+            cameras: std::sync::Mutex::new(listed),
+            ..Shared::default()
+        });
         let reader = shared.clone();
         let painter = repaint.clone();
         let spawned = std::thread::Builder::new()
             .name("viewfinder".to_owned())
-            .spawn(move || view(&reader, &painter));
+            .spawn(move || view(&reader, &painter, wanted.as_deref()));
         if let Err(error) = spawned {
             shared.fail(error.to_string(), &repaint);
         }
-        Self { shared }
+        Self { shared, due: None }
+    }
+
+    /// The cameras the machine has, as ids and names.
+    pub fn cameras(&self) -> Vec<(String, String)> {
+        self.shared
+            .cameras
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Asks for the photo `seconds` after `now`.
+    pub fn count_down(&mut self, seconds: u8, now: std::time::Instant) {
+        self.due = Some(now + std::time::Duration::from_secs(seconds.into()));
+    }
+
+    /// Calls a running countdown off. Whether one was running.
+    pub fn cancel_countdown(&mut self) -> bool {
+        self.due.take().is_some()
+    }
+
+    /// The whole seconds the countdown still shows at `now`, if one runs.
+    pub fn seconds_left(&self, now: std::time::Instant) -> Option<u64> {
+        let left = self.due?.saturating_duration_since(now);
+        Some(u64::try_from(left.as_millis().div_ceil(1000)).unwrap_or(u64::MAX))
+    }
+
+    /// Whether the countdown has run out at `now`.
+    pub fn is_due(&self, now: std::time::Instant) -> bool {
+        self.due.is_some_and(|due| now >= due)
     }
 
     /// A viewfinder showing `frame`, with no camera behind it.
@@ -650,6 +693,7 @@ impl Viewfinder {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::sync::Arc::new(frame));
         Self {
             shared: std::sync::Arc::new(shared),
+            due: None,
         }
     }
 
@@ -680,18 +724,49 @@ impl Drop for Viewfinder {
     }
 }
 
+/// How often, and how far apart, the viewfinder tries to open a camera: one
+/// switched away from is let go only after its last frame.
+const OPEN_TRIES: u32 = 10;
+const OPEN_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// `wanted` if the machine still has it. `None` opens the first camera.
+fn still_listed<'a>(wanted: Option<&'a str>, listed: &[(String, String)]) -> Option<&'a str> {
+    wanted.filter(|wanted| listed.iter().any(|(id, _)| id == wanted))
+}
+
 /// The viewfinder's thread: reads frames until it is dropped.
-fn view(shared: &Shared, repaint: &egui::Context) {
-    let mut source = match Source::open(None, PHOTO_BUDGET, 30) {
-        Ok(source) => source,
-        Err(error) => return shared.fail(error, repaint),
+fn view(shared: &Shared, repaint: &egui::Context, wanted: Option<&str>) {
+    let listed = cameras();
+    let chosen = still_listed(wanted, &listed);
+    shared
+        .cameras
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone_from(&listed);
+    repaint.request_repaint();
+    let mut tries = 0;
+    let mut source = loop {
+        if shared.stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        match Source::open(chosen, PHOTO_BUDGET, 30) {
+            Ok(source) => break source,
+            Err(error) => {
+                tries += 1;
+                if tries == OPEN_TRIES {
+                    return shared.fail(error, repaint);
+                }
+                std::thread::sleep(OPEN_RETRY);
+            }
+        }
     };
     let size = source.size();
     let (width, height) = size;
     let (luma, chroma) = (width * height, (width / 2) * (height / 2));
     let mut bytes = vec![0u8; luma + 2 * chroma];
     while !shared.stop.load(std::sync::atomic::Ordering::Relaxed) {
-        match source.read(&mut bytes, size) {
+        // A photo keeps the whole picture, whatever calls are framed as.
+        match source.read(&mut bytes, size, Framing::default()) {
             Read::Frame(_) => {}
             Read::Idle => continue,
             Read::Ended => {
@@ -1200,6 +1275,31 @@ mod tests {
         eprintln!(
             "Captured, encoded and decoded 3 YU12 frames at {width}x{height}; no images saved"
         );
+    }
+
+    #[test]
+    fn a_camera_that_is_gone_falls_back_to_the_first() {
+        let listed = [("a".to_owned(), "A".to_owned())];
+        assert_eq!(still_listed(Some("a"), &listed), Some("a"));
+        assert_eq!(still_listed(Some("b"), &listed), None);
+        assert_eq!(still_listed(None, &listed), None);
+    }
+
+    #[test]
+    fn a_countdown_shows_whole_seconds_until_it_is_due() {
+        let mut camera = Viewfinder::showing(egui::ColorImage::filled([2, 2], egui::Color32::RED));
+        let start = std::time::Instant::now();
+        let after = |millis| start + std::time::Duration::from_millis(millis);
+        assert_eq!(camera.seconds_left(start), None);
+        camera.count_down(3, start);
+        assert_eq!(camera.seconds_left(start), Some(3));
+        assert_eq!(camera.seconds_left(after(1)), Some(3));
+        assert_eq!(camera.seconds_left(after(2001)), Some(1));
+        assert!(!camera.is_due(after(2999)));
+        assert!(camera.is_due(after(3000)));
+        assert!(camera.cancel_countdown());
+        assert!(!camera.cancel_countdown());
+        assert!(!camera.is_due(after(3000)));
     }
 
     #[test]

@@ -905,7 +905,6 @@ fastframe_icons::icons! {
         CirclePlus => "circle-plus",
         EllipsisVertical => "ellipsis-vertical",
         Palette => "palette",
-        Camera => "camera",
         Crop => "crop",
         Undo => "undo",
         Redo => "redo",

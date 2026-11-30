@@ -1585,22 +1585,22 @@ fn framing_rows(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &P
 
 /// The width of one device picker, and the height of the row they make.
 const PICKER: f32 = 200.0;
-const PICKER_HEIGHT: f32 = 60.0;
+pub(crate) const PICKER_HEIGHT: f32 = 60.0;
 
 /// One device picker: its title with an icon, and what the machine has.
-struct Picker<'a> {
-    salt: &'a str,
-    icon: Icon,
-    title: &'a str,
-    default_label: &'a str,
-    current: Option<&'a str>,
-    devices: &'a [(String, String)],
-    palette: &'a Palette,
-    width: f32,
+pub(crate) struct Picker<'a> {
+    pub(crate) salt: &'a str,
+    pub(crate) icon: Icon,
+    pub(crate) title: &'a str,
+    pub(crate) default_label: &'a str,
+    pub(crate) current: Option<&'a str>,
+    pub(crate) devices: &'a [(String, String)],
+    pub(crate) palette: &'a Palette,
+    pub(crate) width: f32,
 }
 
 impl Picker<'_> {
-    fn show(
+    pub(crate) fn show(
         &self,
         ui: &mut egui::Ui,
         actions: &mut Vec<Action>,

@@ -485,6 +485,10 @@ pub struct Settings {
     pub camera_across: u8,
     /// The same from the top.
     pub camera_down: u8,
+    /// The camera photos are taken with; the first one when unset.
+    pub photo_camera: Option<String>,
+    /// The seconds the camera counts down before a photo, 0 for none.
+    pub photo_countdown: u8,
     /// Recently used emoji, newest first.
     pub recent_emoji: Vec<String>,
     /// Emoji reaction usage on this device, most-used first (recent breaks ties).
@@ -597,6 +601,8 @@ impl Default for Settings {
             camera_zoom: 100,
             camera_across: 50,
             camera_down: 50,
+            photo_camera: None,
+            photo_countdown: 0,
             recent_emoji: Vec::new(),
             reaction_emoji: Vec::new(),
             giphy_key: String::new(),
