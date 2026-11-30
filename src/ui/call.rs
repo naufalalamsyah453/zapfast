@@ -43,6 +43,13 @@ const PIP_RADIUS: u8 = 14;
 /// A window may be mapped after the first level request reaches it, so a pin
 /// change keeps asking for the same level briefly instead of asking once.
 const PIP_LEVEL_FOR: Duration = Duration::from_secs(2);
+/// How long a new window is left to appear before its pin is put on again.
+const PIP_REPIN_AFTER: Duration = Duration::from_millis(500);
+/// How far in from an edge of the window of its own a drag resizes it. Less
+/// than the corner buttons' inset, so they keep their whole face.
+const PIP_EDGE: f32 = 6.0;
+/// The side of the three small corners that resize; the fourth is the grip.
+const PIP_SMALL_CORNER: f32 = 8.0;
 /// A window may not be mapped on its first frame, so the focus the minimize
 /// button asks for is requested again for this long, or until it arrives.
 pub(crate) const PIP_FOCUS_FOR: Duration = Duration::from_millis(1500);
@@ -251,6 +258,9 @@ fn pip_viewport_builder(app: &mut App, ctx: &egui::Context) -> egui::ViewportBui
             if app.call_pip_screen_pos.is_none() {
                 app.call_pip_screen_pos = pip_screen_pos(ctx, size);
             }
+            if app.call_pip_on_top {
+                app.call_pip_repin = Some(Instant::now());
+            }
             *app.call_pip_opening.insert(PipOpening {
                 size,
                 position: app.call_pip_screen_pos,
@@ -280,6 +290,7 @@ fn pip_viewport_builder(app: &mut App, ctx: &egui::Context) -> egui::ViewportBui
 /// floating over the chat.
 fn toggle_call_pip_on_top(app: &mut App, ctx: &egui::Context) {
     app.call_pip_on_top = !app.call_pip_on_top;
+    app.call_pip_repin = None;
     // A desktop may not have mapped the window when the first request
     // reaches it. Keep asking for a moment so both directions of the pin,
     // including taking a window out of always-on-top, take effect.
@@ -335,6 +346,7 @@ pub(crate) fn pip_locked(app: &mut App, ui: &mut egui::Ui) {
     }
     let palette = app.palette;
     let locale = app.locale;
+    keep_pip_level(app, ui.ctx());
     let rect = ui.ctx().content_rect();
     remember_pip_window(ui, app, rect);
     ui.painter().rect_filled(rect, 0.0, palette.window);
@@ -356,6 +368,7 @@ pub(crate) fn pip_locked(app: &mut App, ui: &mut egui::Ui) {
             }
         },
     );
+    pip_window_edges(ui, rect);
     pip_window_grip(ui, app, rect);
 }
 
@@ -383,13 +396,7 @@ fn pip_window_content(ui: &mut egui::Ui, app: &mut App) {
     if app.call.is_none() {
         return;
     }
-    if let Some(until) = app.call_pip_level_until {
-        if Instant::now() >= until {
-            app.call_pip_level_until = None;
-        } else {
-            send_call_pip_level(app, ui.ctx());
-        }
-    }
+    keep_pip_level(app, ui.ctx());
     if let Some(until) = app.call_pip_focus_until {
         let focused = ui.input(|input| input.viewport().focused) == Some(true);
         if focused || Instant::now() >= until {
@@ -406,7 +413,41 @@ fn pip_window_content(ui: &mut egui::Ui, app: &mut App) {
     remember_pip_window(ui, app, rect);
     pip_window_drag(ui, app, rect);
     pip_surface(ui, app, rect, true);
+    pip_window_edges(ui, rect);
     pip_window_grip(ui, app, rect);
+}
+
+/// Asks the window for the pin's level while that is still wanted.
+///
+/// A window opened pinned asks as it is made, before the desktop shows it, and
+/// an X11 desktop drops that request: the pin looked on while the window was
+/// not kept on top. So once the window has had time to appear, the pin is
+/// taken off and put on again, which is what pressing it twice does.
+fn keep_pip_level(app: &mut App, ctx: &egui::Context) {
+    if let Some(opened) = app.call_pip_repin {
+        let waited = opened.elapsed();
+        if waited < PIP_REPIN_AFTER {
+            ctx.request_repaint_after(PIP_REPIN_AFTER - waited);
+        } else {
+            app.call_pip_repin = None;
+            app.call_pip_level_until = Some(Instant::now() + PIP_LEVEL_FOR);
+            let off = egui::ViewportCommand::WindowLevel(egui::viewport::WindowLevel::Normal);
+            if app.window_kind == crate::app::WindowKind::Call {
+                ctx.send_viewport_cmd(off);
+            } else {
+                ctx.send_viewport_cmd_to(egui::ViewportId::from_hash_of(PIP_VIEWPORT), off);
+            }
+            // On again in the next pass, apart from taking it off.
+            ctx.request_repaint();
+        }
+    } else if let Some(until) = app.call_pip_level_until {
+        if Instant::now() >= until {
+            app.call_pip_level_until = None;
+        } else {
+            send_call_pip_level(app, ctx);
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
 }
 
 /// The window's background is its handle: a drag hands the window to the
@@ -419,13 +460,81 @@ fn pip_window_drag(ui: &mut egui::Ui, app: &mut App, rect: Rect) {
         egui::Sense::click_and_drag(),
     );
     if response.drag_started_by(egui::PointerButton::Primary) {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        hand_to_window(ui.ctx(), egui::ViewportCommand::StartDrag);
     }
     if response.double_clicked() {
         app.actions.push(Action::ReturnToCall);
     }
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+}
+
+/// Hands a drag to the window system, which moves or resizes the window. The
+/// button's release then goes there and may never reach us, so the drag ends
+/// here: left open, it would swallow the next one.
+fn hand_to_window(ctx: &egui::Context, command: egui::ViewportCommand) {
+    ctx.send_viewport_cmd(command);
+    ctx.stop_dragging();
+}
+
+/// Where a drag resizes the window of its own, apart from the grip: the four
+/// edges, then the three other corners over their ends.
+fn pip_resize_zones(rect: Rect) -> [(Rect, egui::viewport::ResizeDirection); 7] {
+    use egui::viewport::ResizeDirection as Toward;
+    let (min, max) = (rect.min, rect.max);
+    let corner = PIP_SMALL_CORNER;
+    let zone = |left: f32, top: f32, right: f32, bottom: f32| {
+        Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom))
+    };
+    [
+        (zone(min.x, min.y, max.x, min.y + PIP_EDGE), Toward::North),
+        // The south and east edges stop short of the grip's corner.
+        (
+            zone(min.x, max.y - PIP_EDGE, max.x - PIP_GRIP, max.y),
+            Toward::South,
+        ),
+        (zone(min.x, min.y, min.x + PIP_EDGE, max.y), Toward::West),
+        (
+            zone(max.x - PIP_EDGE, min.y, max.x, max.y - PIP_GRIP),
+            Toward::East,
+        ),
+        (
+            zone(min.x, min.y, min.x + corner, min.y + corner),
+            Toward::NorthWest,
+        ),
+        (
+            zone(max.x - corner, min.y, max.x, min.y + corner),
+            Toward::NorthEast,
+        ),
+        (
+            zone(min.x, max.y - corner, min.x + corner, max.y),
+            Toward::SouthWest,
+        ),
+    ]
+}
+
+/// The window has no frame of the desktop's, so its edges ask for the resize
+/// themselves.
+fn pip_window_edges(ui: &mut egui::Ui, rect: Rect) {
+    use egui::viewport::ResizeDirection as Toward;
+    for (index, (zone, toward)) in pip_resize_zones(rect).into_iter().enumerate() {
+        let response = ui.interact(
+            zone,
+            egui::Id::new(PIP).with(("window-edge", index)),
+            egui::Sense::drag(),
+        );
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            hand_to_window(ui.ctx(), egui::ViewportCommand::BeginResize(toward));
+        }
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(match toward {
+                Toward::North | Toward::South => egui::CursorIcon::ResizeVertical,
+                Toward::East | Toward::West => egui::CursorIcon::ResizeHorizontal,
+                Toward::NorthWest | Toward::SouthEast => egui::CursorIcon::ResizeNwSe,
+                Toward::NorthEast | Toward::SouthWest => egui::CursorIcon::ResizeNeSw,
+            });
+        }
     }
 }
 
@@ -443,10 +552,10 @@ fn pip_window_grip(ui: &mut egui::Ui, app: &mut App, rect: Rect) {
         egui::Sense::click_and_drag(),
     );
     if response.drag_started_by(egui::PointerButton::Primary) {
-        ui.ctx()
-            .send_viewport_cmd(egui::ViewportCommand::BeginResize(
-                egui::viewport::ResizeDirection::SouthEast,
-            ));
+        hand_to_window(
+            ui.ctx(),
+            egui::ViewportCommand::BeginResize(egui::viewport::ResizeDirection::SouthEast),
+        );
     }
     if response.double_clicked() {
         app.call_pip_size = PIP_DEFAULT;
@@ -2207,6 +2316,98 @@ mod tests {
     }
 
     /// Closing the child window takes the same way back as its button.
+    /// Every edge and corner of the window of its own starts the resize that
+    /// moves it.
+    #[test]
+    fn each_edge_and_corner_of_the_call_window_resizes_it() {
+        use egui::viewport::ResizeDirection as Toward;
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, PIP_DEFAULT);
+        let (w, h) = (rect.width(), rect.height());
+        for (at, expected) in [
+            (egui::pos2(w / 2.0, 2.0), Toward::North),
+            (egui::pos2(w / 2.0, h - 2.0), Toward::South),
+            (egui::pos2(2.0, h / 2.0), Toward::West),
+            (egui::pos2(w - 2.0, h / 2.0), Toward::East),
+            (egui::pos2(2.0, 2.0), Toward::NorthWest),
+            (egui::pos2(w - 2.0, 2.0), Toward::NorthEast),
+            (egui::pos2(2.0, h - 2.0), Toward::SouthWest),
+            (egui::pos2(w - 2.0, h - 2.0), Toward::SouthEast),
+        ] {
+            let (mut app, _root) = app();
+            app.window_kind = crate::app::WindowKind::Call;
+            crate::demo::call_sample(&mut app, false, true);
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let inward = (rect.center() - at).normalized() * 30.0;
+            let mut asked = Vec::new();
+            for events in [
+                vec![],
+                vec![egui::Event::PointerMoved(at)],
+                vec![button(true)],
+                vec![egui::Event::PointerMoved(at + inward)],
+            ] {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(rect),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| pip_window_content(ui, &mut app),
+                );
+                asked.extend(
+                    output.viewport_output[&egui::ViewportId::ROOT]
+                        .commands
+                        .iter()
+                        .filter_map(|command| match command {
+                            egui::ViewportCommand::BeginResize(toward) => Some(*toward),
+                            _ => None,
+                        }),
+                );
+                output.textures_delta.clear();
+            }
+            assert_eq!(asked, [expected], "at {at:?}");
+        }
+    }
+
+    /// A call window opened pinned takes the pin off and puts it on again once
+    /// it is up: the level asked for as it was made is lost.
+    #[test]
+    fn a_pinned_call_window_pins_itself_again_once_it_is_up() {
+        use egui::viewport::WindowLevel;
+        let (mut app, _root) = app();
+        app.window_kind = crate::app::WindowKind::Call;
+        app.call_pip_on_top = true;
+        crate::demo::call_sample(&mut app, false, true);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        assert!(app.call_pip_repin.is_some(), "attaching starts it");
+        let levels = |app: &mut App| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                keep_pip_level(app, ui.ctx());
+            });
+            output.textures_delta.clear();
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    egui::ViewportCommand::WindowLevel(level) => Some(*level),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(levels(&mut app), [], "not before the window is up");
+        app.call_pip_repin = Some(Instant::now() - PIP_REPIN_AFTER);
+        assert_eq!(levels(&mut app), [WindowLevel::Normal]);
+        assert_eq!(levels(&mut app), [WindowLevel::AlwaysOnTop]);
+    }
+
     #[test]
     fn closing_the_floating_window_returns_to_the_call() {
         let (mut app, _root) = app();
