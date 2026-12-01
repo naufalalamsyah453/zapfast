@@ -1,0 +1,48 @@
+name: Combined Windows build
+
+# This fork only: builds the combined branch for Windows and publishes it as a
+# prerelease. Push a tag named combined-<anything> on a build/combined commit.
+on:
+  push:
+    tags: ["combined-*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      # Adds the target to the toolchain the repository pins.
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      # No zapfast-portable.txt: without it the app does not update itself,
+      # which would replace this build with an upstream release.
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "zapfast-$env:GITHUB_REF_NAME-x86_64-windows"
+          New-Item -ItemType Directory -Force "dist\$name" | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\zapfast.exe, README.md, LICENSE, `
+            THIRD-PARTY-NOTICES.md "dist\$name\"
+          Compress-Archive -Path "dist\$name" -DestinationPath "dist\$name.zip"
+          $hash = (Get-FileHash "dist\$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File "dist\$name.zip.sha256" -Encoding ascii
+      - name: Publish the prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = (Get-ChildItem dist\*.zip, dist\*.sha256).FullName
+          gh release create $env:GITHUB_REF_NAME $files --repo $env:GITHUB_REPOSITORY `
+            --verify-tag --prerelease --title "Combined build $env:GITHUB_REF_NAME" `
+            --notes "Unofficial combined build of this fork for Windows x64. Unsigned, so Windows may warn before it runs. It does not update itself."
