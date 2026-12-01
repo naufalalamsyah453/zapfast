@@ -22564,7 +22564,7 @@ mod tests {
         render(&mut app, &ctx);
         let bubble = crate::ui::conversation::bubble_id(&group, "plain-group-message");
         assert!(!ctx.read_response(bubble).unwrap().sense.is_focusable());
-        for _ in 0..3 {
+        for _ in 0..2 {
             frame_sized(&mut app, &ctx, 780.0, tab());
             render(&mut app, &ctx);
         }
@@ -23584,7 +23584,7 @@ mod tests {
             }
             // The same on macOS: the rail carries Settings there too, beside
             // the app menu.
-            let mut expected = vec![
+            let expected = vec![
                 Stop::Composer,
                 Stop::Send,
                 Stop::Attach,
@@ -23609,10 +23609,6 @@ mod tests {
                 Stop::Groups,
                 Stop::Channels,
             ];
-            // An empty composer has the camera beside Record.
-            if !ready {
-                expected.insert(2, Stop::Camera);
-            }
             assert_eq!(
                 crate::ui::focus::stops(&ctx)
                     .iter()
@@ -23709,7 +23705,6 @@ mod tests {
                     [
                         Stop::Composer,
                         Stop::Send,
-                        Stop::Camera,
                         Stop::Attach,
                         Stop::Emoji,
                         Stop::ChatSearch,

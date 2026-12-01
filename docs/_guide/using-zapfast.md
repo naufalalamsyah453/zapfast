@@ -352,9 +352,8 @@ parts of it. Opening the cropper again
 starts from your original with the crop you chose, so you can widen it back out
 without a second pass over the picture.
 
-To send a photo from your camera, click the camera beside the microphone (it
-shows while the message field is empty), or, in **Development builds**, choose
-**Camera** from the **+** menu. The camera opens over the window; click
+**Development builds**: to send a photo from your camera, choose **Camera** from
+the **+** menu beside the message field. The camera opens over the window; click
 the round button or press Enter to take the photo, or press Escape or the close
 button to leave without one. The camera shows you as a mirror does, and the
 photo is taken just as shown. The photo goes to the review area and the cropper
