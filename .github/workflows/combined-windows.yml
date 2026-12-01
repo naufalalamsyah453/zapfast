@@ -1,7 +1,8 @@
 name: Combined Windows build
 
-# This fork only: builds the combined branch for Windows and publishes it as a
-# prerelease. Push a tag named combined-<anything> on a build/combined commit.
+# This fork only: builds the combined branch for Windows and attaches it to a
+# release. Create a tag named combined-<anything> on a build/combined commit,
+# by pushing it or by publishing a release that creates it.
 on:
   push:
     tags: ["combined-*"]
@@ -37,12 +38,19 @@ jobs:
           Compress-Archive -Path "dist\$name" -DestinationPath "dist\$name.zip"
           $hash = (Get-FileHash "dist\$name.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $name.zip" | Out-File "dist\$name.zip.sha256" -Encoding ascii
-      - name: Publish the prerelease
+      # A release published on GitHub already exists when its tag starts this.
+      - name: Publish to the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $files = (Get-ChildItem dist\*.zip, dist\*.sha256).FullName
-          gh release create $env:GITHUB_REF_NAME $files --repo $env:GITHUB_REPOSITORY `
-            --verify-tag --prerelease --title "Combined build $env:GITHUB_REF_NAME" `
-            --notes "Unofficial combined build of this fork for Windows x64. Unsigned, so Windows may warn before it runs. It does not update itself."
+          gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME $files --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME $files --repo $env:GITHUB_REPOSITORY `
+              --verify-tag --prerelease --title "Combined build $env:GITHUB_REF_NAME" `
+              --notes "Unofficial combined build of this fork for Windows x64. Unsigned, so Windows may warn before it runs. It does not update itself."
+          }
+          exit $LASTEXITCODE
