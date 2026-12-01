@@ -773,9 +773,10 @@ the other side can rebuild a lost packet instead of freezing until the next
 full picture; it comes out of the same budget, so the call uses no more of your
 connection.
 
-**Development builds** can send your picture upright, so it fills the screen of
-a phone held upright. Turn on **Portrait video** above the device pickers in a
-video call, or at the top of the device list in the floating window. ZapFast then sends a 9:16
+**Development builds** have a **Camera settings** button (the gear) in a video
+call, on the call screen and in the floating window. It picks which camera the
+call uses, and can send your picture upright, so it fills the screen of a phone
+held upright. Turn on **Portrait video** there. ZapFast then sends a 9:16
 slice of your camera's picture, no larger than the camera and the connection
 allow. **Zoom** brings the slice closer, up to three times, and **Left to
 right** and **Top to bottom** choose which part it keeps. Your own picture in

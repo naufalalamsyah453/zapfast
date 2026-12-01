@@ -2913,6 +2913,18 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     }];
                 }
             }
+            // The camera settings open on a video call.
+            "call-camera" => {
+                call_sample(app, false, true);
+                app.call_devices = crate::calls::DeviceList {
+                    cameras: vec![crate::calls::CameraDevice {
+                        id: "0".into(),
+                        label: "Integrated Camera".into(),
+                    }],
+                    ..Default::default()
+                };
+                app.call_camera_open = true;
+            }
             "call-ended" => {
                 call_sample(app, false, false);
                 if let Some(call) = app.call.as_mut() {
@@ -10141,6 +10153,7 @@ mod tests {
             "call-bubbles,light",
             "call",
             "call-active",
+            "call-camera",
             "call-outgoing",
             "call-connecting",
             "call-failed",
