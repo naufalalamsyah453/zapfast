@@ -2,9 +2,9 @@
   <img src="docs/assets/images/logo.svg" alt="ZapFast logo" width="88" height="88">
 </p>
 
-<h1 align="center">ZapFast</h1>
+<h1 align="center">ZapFast Next</h1>
 
-<p align="center"><strong>WhatsApp, native and fast.</strong><br>A lightweight WhatsApp app for Linux, macOS, and Windows.</p>
+<p align="center"><strong>WhatsApp, native and fast.</strong><br>An experimental fork of ZapFast with newer features, for Linux, macOS, and Windows.</p>
 
 <p align="center">
   <a href="https://zapfast.rocks/download/"><strong>Download</strong></a> ·
@@ -18,6 +18,11 @@
   <a href="https://zapfast.rocks/download/"><img src="https://img.shields.io/badge/Linux_%C2%B7_macOS_%C2%B7_Windows-24292f" alt="Linux, macOS, and Windows"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-00a884" alt="MIT license"></a>
 </p>
+
+ZapFast Next is a fork of [ZapFast](https://github.com/crmne/zapfast). It adds a
+floating call window with a Quick chat strip, portrait video with Follow my
+face, and other changes that are not in upstream yet. Builds come from the
+`build/combined` branch and are development builds.
 
 ZapFast is a WhatsApp client written in Rust with
 [egui](https://www.egui.rs) and [fastframe](https://fastframe.dev), the
