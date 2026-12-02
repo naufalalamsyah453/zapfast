@@ -779,7 +779,9 @@ call uses, and can send your picture upright, so it fills the screen of a phone
 held upright. Turn on **Portrait video** there. ZapFast then sends a 9:16
 slice of your camera's picture, no larger than the camera and the connection
 allow. **Zoom** brings the slice closer, up to three times, and **Left to
-right** and **Top to bottom** choose which part it keeps. Your own picture in
+right** and **Top to bottom** choose which part it keeps, or **Follow my face**
+keeps the slice centred on you as you move, and the position sliders rest. Finding
+your face happens on this computer only. Your own picture in
 the corner shows what the other side receives. Turning it on or off opens the
 camera again, and the choice is kept for later calls.
 

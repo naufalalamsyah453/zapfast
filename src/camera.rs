@@ -61,6 +61,8 @@ pub fn cameras() -> Vec<(String, String)> {
     cameras
 }
 
+mod face;
+
 /// The most a portrait picture is zoomed in, in percent.
 pub const MAX_ZOOM: u16 = 300;
 
@@ -77,6 +79,9 @@ pub struct Framing {
     pub across: u8,
     /// The same from the top, 0, to the bottom, 100.
     pub down: u8,
+    /// Centre the slice on our face as it moves, instead of at `across` and
+    /// `down`.
+    pub follow: bool,
 }
 
 impl Default for Framing {
@@ -86,13 +91,15 @@ impl Default for Framing {
             zoom: 100,
             across: 50,
             down: 50,
+            follow: false,
         }
     }
 }
 
 impl Framing {
     const fn pack(self) -> u64 {
-        (self.portrait as u64) << 32
+        (self.follow as u64) << 33
+            | (self.portrait as u64) << 32
             | (self.zoom as u64) << 16
             | (self.across as u64) << 8
             | self.down as u64
@@ -100,6 +107,7 @@ impl Framing {
 
     fn unpack(bits: u64) -> Self {
         Self {
+            follow: bits >> 33 & 1 == 1,
             portrait: bits >> 32 & 1 == 1,
             zoom: (bits >> 16) as u16,
             across: (bits >> 8) as u8,
@@ -116,6 +124,7 @@ static FRAMING: AtomicU64 = AtomicU64::new(
         zoom: 100,
         across: 50,
         down: 50,
+        follow: false,
     }
     .pack(),
 );
@@ -133,6 +142,17 @@ pub fn framing() -> Framing {
 /// The part of a `source` picture that a portrait framing keeps, as left,
 /// top, width and height, all even.
 pub fn crop_area(source: (usize, usize), framing: Framing) -> (usize, usize, usize, usize) {
+    crop_around(source, framing, None)
+}
+
+/// As [`crop_area`], with the slice centred on `face` (fractions of the
+/// picture across and down) when there is one, a little low so the head has
+/// room above it, and kept inside the picture.
+pub fn crop_around(
+    source: (usize, usize),
+    framing: Framing,
+    face: Option<(f32, f32)>,
+) -> (usize, usize, usize, usize) {
     let (width, height) = source;
     // The largest 9:16 slice there is.
     let (full_width, full_height) = if width * 16 > height * 9 {
@@ -145,12 +165,23 @@ pub fn crop_area(source: (usize, usize), framing: Framing) -> (usize, usize, usi
     let crop_width = even(full_width * 100 / zoom).min(width);
     let crop_height = even(full_height * 100 / zoom).min(height);
     let place = |room: usize, percent: u8| room * usize::from(percent.min(100)) / 100 / 2 * 2;
-    (
-        place(width - crop_width, framing.across),
-        place(height - crop_height, framing.down),
-        crop_width,
-        crop_height,
-    )
+    let (left, top) = match face {
+        Some((across, down)) => {
+            let from = |centre: f32, whole: usize, part: usize, before: f32| {
+                let start = centre * whole as f32 - part as f32 * before;
+                (start.clamp(0.0, (whole - part) as f32) as usize) / 2 * 2
+            };
+            (
+                from(across, width, crop_width, 0.5),
+                from(down, height, crop_height, 0.4),
+            )
+        }
+        None => (
+            place(width - crop_width, framing.across),
+            place(height - crop_height, framing.down),
+        ),
+    };
+    (left, top, crop_width, crop_height)
 }
 
 /// One open camera, delivering YUV 4:2:0 frames of [`Source::size`].
@@ -160,6 +191,8 @@ pub struct Source {
     size: (usize, usize),
     /// The most a delivered frame may measure.
     budget: (usize, usize),
+    /// Looks for our face while the slice follows it.
+    face: Option<face::Tracker>,
 }
 
 impl Source {
@@ -204,6 +237,7 @@ impl Source {
             camera,
             size,
             budget,
+            face: None,
         })
     }
 
@@ -244,6 +278,7 @@ impl Source {
     /// less.
     pub fn read(&mut self, out: &mut [u8], size: (usize, usize), framing: Framing) -> Read {
         let mut taken = None;
+        let face = &mut self.face;
         let converted = self.camera.read(|pixel, data, width, height, stride| {
             taken = Some(std::time::Instant::now());
             let picture = match pixel {
@@ -254,9 +289,19 @@ impl Source {
                 return false;
             };
             if framing.portrait {
-                let area = crop_area((picture.width, picture.height), framing);
-                picture.cropped(area).scale_into(size, out);
+                let source = (picture.width, picture.height);
+                let centre = if framing.follow {
+                    face.get_or_insert_with(face::Tracker::new).centre(&picture)
+                } else {
+                    // Its thread goes with it.
+                    *face = None;
+                    None
+                };
+                picture
+                    .cropped(crop_around(source, framing, centre))
+                    .scale_into(size, out);
             } else {
+                *face = None;
                 picture.scale_into(size, out);
             }
             true
@@ -1361,8 +1406,39 @@ mod tests {
             zoom: 275,
             across: 3,
             down: 99,
+            follow: true,
         };
         assert_eq!(Framing::unpack(framing.pack()), framing);
+    }
+
+    #[test]
+    fn the_slice_centres_on_a_face_and_stays_inside_the_picture() {
+        let framing = Framing {
+            portrait: true,
+            follow: true,
+            ..Framing::default()
+        };
+        // 1280x720: the full slice is 405 wide, even 404.
+        let (left, top, width, height) = crop_around((1280, 720), framing, Some((0.75, 0.5)));
+        assert_eq!((width, height, top), (404, 720, 0));
+        assert!((left as i32 - (960 - 202)).abs() <= 2, "{left}");
+        // At the edges it stops at the picture's.
+        assert_eq!(crop_around((1280, 720), framing, Some((0.0, 0.5))).0, 0);
+        let (right, ..) = crop_around((1280, 720), framing, Some((1.0, 0.5)));
+        assert_eq!(right + width, 1280);
+        // Zoomed in it also follows up and down, the face a little above middle.
+        let zoomed = Framing {
+            zoom: 200,
+            ..framing
+        };
+        let (_, top, _, height) = crop_around((1280, 720), zoomed, Some((0.5, 0.5)));
+        assert_eq!(height, 360);
+        assert!((top as i32 - (360 - 144)).abs() <= 2, "{top}");
+        // With no face the slice is where the sliders put it.
+        assert_eq!(
+            crop_around((1280, 720), framing, None),
+            crop_area((1280, 720), framing)
+        );
     }
 
     #[test]

@@ -348,3 +348,11 @@ consider it more useful to permit linking proprietary applications with the
 library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 ```
+
+## SeetaFace face detection model
+
+`assets/models/seeta_fd_frontal_v1.0.bin`, built into ZapFast, is the frontal
+face model of the SeetaFace Detection engine, as shipped unmodified in the
+`rustface` crate. It finds our face in the camera's picture on this computer
+only. It is distributed under the BSD 2-Clause License, in
+`assets/models/SEETAFACE-LICENSE.txt`.

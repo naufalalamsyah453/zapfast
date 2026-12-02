@@ -485,6 +485,8 @@ pub struct Settings {
     pub camera_across: u8,
     /// The same from the top.
     pub camera_down: u8,
+    /// Keep the upright picture on our face as it moves.
+    pub camera_follow_face: bool,
     /// The camera photos are taken with; the first one when unset.
     pub photo_camera: Option<String>,
     /// The seconds the camera counts down before a photo, 0 for none.
@@ -601,6 +603,7 @@ impl Default for Settings {
             camera_zoom: 100,
             camera_across: 50,
             camera_down: 50,
+            camera_follow_face: false,
             photo_camera: None,
             photo_countdown: 0,
             recent_emoji: Vec::new(),
@@ -658,6 +661,7 @@ impl Settings {
             zoom: self.camera_zoom,
             across: self.camera_across,
             down: self.camera_down,
+            follow: self.camera_follow_face,
         }
     }
 

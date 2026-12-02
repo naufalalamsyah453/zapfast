@@ -129,6 +129,10 @@ gethostname = "1"
 # included through egui_extras.
 resvg = { version = "0.45", default-features = false }
 
+# Finds our face in the camera's picture, so an upright slice can follow it.
+# Pure Rust, and its model ships in the crate; no threads of its own.
+rustface = { version = "0.1.7", default-features = false }
+
 openh264 = "0.9"
 # The encoder option a call's camera uses to change its bitrate mid-stream,
 # which openh264 does not wrap. Already included through openh264.

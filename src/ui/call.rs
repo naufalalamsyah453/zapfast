@@ -1527,12 +1527,16 @@ fn devices(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palett
 /// The height of one line of the camera's framing.
 const FRAMING_ROW: f32 = 30.0;
 
-/// The lines the framing takes: the switch, and its three sliders once on.
+/// The lines the framing takes: the switch, then the follow switch and the
+/// zoom once on, and the two position sliders unless the face is followed.
 fn framing_height(app: &App) -> f32 {
-    let rows = if app.settings.camera_portrait {
-        4.0
-    } else {
-        1.0
+    let rows = match (
+        app.settings.camera_portrait,
+        app.settings.camera_follow_face,
+    ) {
+        (false, _) => 1.0,
+        (true, true) => 3.0,
+        (true, false) => 5.0,
     };
     rows * FRAMING_ROW
 }
@@ -1595,16 +1599,29 @@ fn framing_rows(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &P
         if !settings.camera_portrait {
             return;
         }
-        let rows = [
+        crate::ui::widgets::checkbox(
+            ui,
+            palette,
+            &mut settings.camera_follow_face,
+            &gettext(locale, "Follow my face"),
+        );
+        ui.add(
             egui::Slider::new(&mut settings.camera_zoom, 100..=crate::camera::MAX_ZOOM)
-                .text(gettext(locale, "Zoom").as_ref()),
-            egui::Slider::new(&mut settings.camera_across, 0..=100)
-                .text(gettext(locale, "Left to right").as_ref()),
-            egui::Slider::new(&mut settings.camera_down, 0..=100)
-                .text(gettext(locale, "Top to bottom").as_ref()),
-        ];
-        for slider in rows {
-            ui.add(slider.show_value(false));
+                .text(gettext(locale, "Zoom").as_ref())
+                .show_value(false),
+        );
+        // The picture finds its own place while it follows a face.
+        if !settings.camera_follow_face {
+            ui.add(
+                egui::Slider::new(&mut settings.camera_across, 0..=100)
+                    .text(gettext(locale, "Left to right").as_ref())
+                    .show_value(false),
+            );
+            ui.add(
+                egui::Slider::new(&mut settings.camera_down, 0..=100)
+                    .text(gettext(locale, "Top to bottom").as_ref())
+                    .show_value(false),
+            );
         }
     });
     let framing = app.settings.camera_framing();
