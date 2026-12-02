@@ -3239,6 +3239,8 @@ pub enum Action {
     },
     CloseMentions,
     SendSticker(PathBuf),
+    /// Drops the call window's quick chat strip down, or takes it back up.
+    ToggleQuickChat,
     /// Saves a sticker for the picker.
     SaveSticker(PathBuf),
     /// Removes a saved sticker.

@@ -2925,6 +2925,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 };
                 app.call_camera_open = true;
             }
+            // The call's own window with its quick chat strip down.
+            "call-quick" => {
+                call_sample(app, false, true);
+                app.call_surface_hidden = true;
+                app.window_kind = crate::app::WindowKind::Call;
+                app.quick_chat_open = true;
+                app.open_chat = app.call.as_ref().map(|call| call.chat.clone());
+            }
             "call-ended" => {
                 call_sample(app, false, false);
                 if let Some(call) = app.call.as_mut() {
@@ -4780,6 +4788,34 @@ mod tests {
         ROOTS.with(|roots| roots.borrow_mut().push(root));
         populate(&mut app);
         app
+    }
+
+    /// Quick chat belongs to the call's own window: it opens the call's chat,
+    /// shows no more than the last few messages, and puts the chat back.
+    #[test]
+    fn quick_chat_opens_the_calls_chat_in_the_calls_own_window_only() {
+        use crate::ui::quick_chat::{MESSAGES, available, recent};
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        call_sample(&mut app, false, true);
+        let chat = app.call.as_ref().unwrap().chat.clone();
+        // The chat window and the window floating over it have none.
+        assert!(!available(&app));
+        app.call_surface_hidden = true;
+        app.window_kind = crate::app::WindowKind::Call;
+        assert!(available(&app));
+        let before = app.open_chat.clone();
+        app.actions.push(crate::model::Action::ToggleQuickChat);
+        render(&mut app, &ctx);
+        assert!(app.quick_chat_open);
+        assert_eq!(app.open_chat.as_deref(), Some(chat.as_str()));
+        assert!(!recent(&app, &chat).is_empty());
+        assert!(recent(&app, &chat).len() <= MESSAGES);
+        app.actions.push(crate::model::Action::ToggleQuickChat);
+        render(&mut app, &ctx);
+        assert!(!app.quick_chat_open);
+        assert_eq!(app.open_chat, before);
     }
 
     /// Lays out several frames without a display to catch view panics.
@@ -10154,6 +10190,7 @@ mod tests {
             "call",
             "call-active",
             "call-camera",
+            "call-quick",
             "call-outgoing",
             "call-connecting",
             "call-failed",

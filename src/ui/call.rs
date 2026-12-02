@@ -409,12 +409,20 @@ fn pip_window_content(ui: &mut egui::Ui, app: &mut App) {
     // The whole window, whichever window it is: the call session's own, or
     // the child window floating over the chat. `max_rect` depends on what
     // the host wrapped the ui in, so the two could disagree.
-    let rect = ui.ctx().content_rect();
+    let window = ui.ctx().content_rect();
+    // The quick chat strip extends the window below the call, which keeps the
+    // size it had: everything of the call is laid out above the strip.
+    let extent = super::quick_chat::extent(ui.ctx(), app, window);
+    let rect = Rect::from_min_max(
+        window.min,
+        egui::pos2(window.right(), window.bottom() - extent),
+    );
     remember_pip_window(ui, app, rect);
     pip_window_drag(ui, app, rect);
     pip_surface(ui, app, rect, true);
-    pip_window_edges(ui, rect);
-    pip_window_grip(ui, app, rect);
+    super::quick_chat::show(ui, app, window, extent);
+    pip_window_edges(ui, window);
+    pip_window_grip(ui, app, window);
 }
 
 /// Asks the window for the pin's level while that is still wanted.
@@ -559,8 +567,10 @@ fn pip_window_grip(ui: &mut egui::Ui, app: &mut App, rect: Rect) {
     }
     if response.double_clicked() {
         app.call_pip_size = PIP_DEFAULT;
-        ui.ctx()
-            .send_viewport_cmd(egui::ViewportCommand::InnerSize(PIP_DEFAULT));
+        // The strip below the call stays as it is.
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(
+            PIP_DEFAULT + vec2(0.0, app.quick_extent),
+        ));
     }
     if response.hovered() || response.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
@@ -1373,7 +1383,12 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
     // offers it.
     let camera = call.group.is_none() || call.video;
     // A video call also offers which camera to use and how to frame it.
-    let buttons = 3.0 + f32::from(u8::from(camera)) + f32::from(u8::from(call.video));
+    // The call's own window, with the chat gone, adds a quick chat button.
+    let quick = super::quick_chat::available(app);
+    let buttons = 3.0
+        + f32::from(u8::from(camera))
+        + f32::from(u8::from(call.video))
+        + f32::from(u8::from(quick));
     // A tall, narrow floating window takes smaller buttons so all of them fit.
     let size = size.min(ui.available_width() / (buttons + (buttons - 1.0) * CONTROL_GAP / CONTROL));
     {
@@ -1381,6 +1396,19 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
         ui.spacing_mut().item_spacing.x = gap;
         let width = buttons * size + (buttons - 1.0) * gap;
         ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
+
+        if quick {
+            let open = app.quick_chat_open;
+            let tip = gettext(locale, "Quick chat");
+            let (fill, tint) = if open {
+                (palette.text, palette.window)
+            } else {
+                (palette.surface_active, palette.text)
+            };
+            if control(ui, Icon::MessageCircle, fill, tint, &tip, true, size).clicked() {
+                app.actions.push(Action::ToggleQuickChat);
+            }
+        }
 
         // The engine's own mute, which also tells the peer.
         let (icon, tip, fill, tint) = if call.muted {

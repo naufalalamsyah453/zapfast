@@ -85,10 +85,19 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         return;
     };
     let screen = ctx.content_rect();
+    // A window smaller than the picker, the call's, gets a smaller picker.
+    let width = WIDTH.min(screen.width() - 16.0).max(200.0);
+    let height = HEIGHT.min(screen.height() - 16.0).max(160.0);
     let x = anchor
         .left()
-        .clamp(screen.left() + 8.0, (screen.right() - WIDTH - 8.0).max(8.0));
-    let y = (anchor.top() - HEIGHT - 10.0).max(screen.top() + 8.0);
+        .clamp(screen.left() + 8.0, (screen.right() - width - 8.0).max(8.0));
+    let y = if anchor.top() - height - 10.0 >= screen.top() + 8.0 {
+        anchor.top() - height - 10.0
+    } else if anchor.bottom() + height + 10.0 <= screen.bottom() - 8.0 {
+        anchor.bottom() + 10.0
+    } else {
+        screen.top() + 8.0
+    };
     let area = egui::Area::new(area_id())
         .fixed_pos(pos2(x, y))
         .order(egui::Order::Foreground)
@@ -100,12 +109,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .inner_margin(Margin::same(10))
                 .shadow(palette.float_shadow())
                 .show(ui, |ui| {
-                    ui.set_width(WIDTH);
-                    ui.set_height(HEIGHT);
+                    ui.set_width(width);
+                    ui.set_height(height);
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    let body_height = HEIGHT - 44.0;
+                    let body_height = height - 44.0;
                     ui.allocate_ui_with_layout(
-                        vec2(WIDTH, body_height),
+                        vec2(width, body_height),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| match tab {
                             PickerTab::Emoji => emoji_tab(app, ui, &palette),

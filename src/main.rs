@@ -926,6 +926,9 @@ impl Shell {
         app.background_frame(ctx);
         app.window_logic(ctx);
         if self.call_window {
+            // A snapshot of the call's own window.
+            #[cfg(feature = "demo")]
+            self.drive_shot(ctx);
             return;
         }
         #[cfg(target_os = "windows")]

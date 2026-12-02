@@ -891,6 +891,19 @@ pub struct App {
     /// Whether the call screen shows its camera settings: which camera, and
     /// how its picture is framed. Never open beside the device pickers.
     pub call_camera_open: bool,
+    /// Whether the call window's quick chat strip is down. Only the call's
+    /// own window has one.
+    pub quick_chat_open: bool,
+    /// The height the strip was last left at.
+    pub quick_chat_height: f32,
+    /// Whether the strip opened the call's chat, so closing it closes it.
+    pub(crate) quick_chat_opened: bool,
+    /// How much of the call's window the strip has now, below the call.
+    pub(crate) quick_extent: f32,
+    /// The height of the call above the strip, when the strip is moving.
+    pub(crate) quick_base: Option<f32>,
+    /// When the window was last asked to change for the strip.
+    pub(crate) quick_cmd_at: Option<std::time::Instant>,
     /// Whether the full call screen is put aside so a chat can be read while
     /// the call runs. The call itself is untouched; a bar offers the way back.
     pub call_surface_hidden: bool,
@@ -1840,6 +1853,12 @@ impl App {
             call_devices: crate::calls::DeviceList::default(),
             call_devices_open: false,
             call_camera_open: false,
+            quick_chat_open: false,
+            quick_chat_height: crate::ui::quick_chat::FIRST_HEIGHT,
+            quick_chat_opened: false,
+            quick_extent: 0.0,
+            quick_base: None,
+            quick_cmd_at: None,
             call_surface_hidden: false,
             call_pip_size: egui::vec2(
                 crate::ui::call::PIP_DEFAULT.x,
@@ -7754,6 +7773,11 @@ impl App {
         // the size it had. Without this it opened at the place the floating
         // window first appeared, however far the reader had dragged it since.
         self.close_call_pip_window();
+        self.quick_chat_open = false;
+        self.quick_chat_opened = false;
+        self.quick_extent = 0.0;
+        self.quick_base = None;
+        self.quick_cmd_at = None;
         // The shell replaces this window without reporting it gone, so the
         // chat is left here as it is when the window closes to the tray.
         self.leave_chat_view();
@@ -7781,13 +7805,24 @@ impl App {
             return;
         }
         let fullscreen = ctx.input(|input| input.viewport().fullscreen == Some(true));
-        let size = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()));
+        let strip = self.quick_extent;
+        let size = ctx.input(|input| {
+            input
+                .viewport()
+                .inner_rect
+                .map(|rect| rect.size() - egui::vec2(0.0, strip))
+        });
         // A full screen window's place and size are the monitor's.
         if fullscreen {
             self.call_pip_last_size = None;
             self.call_pip_last_pos = None;
         }
         self.close_call_pip_window();
+        self.quick_chat_open = false;
+        self.quick_chat_opened = false;
+        self.quick_extent = 0.0;
+        self.quick_base = None;
+        self.quick_cmd_at = None;
         if let Some(size) = size.filter(|_| !fullscreen) {
             self.call_pip_size = size.max(crate::ui::call::PIP_MIN);
         }
@@ -8433,6 +8468,28 @@ impl App {
                         id: message,
                         before,
                     });
+                }
+            }
+            Action::ToggleQuickChat => {
+                if self.quick_chat_open {
+                    self.quick_chat_open = false;
+                    self.picker = None;
+                    // The strip opened the chat for itself; leave it as it was.
+                    if std::mem::take(&mut self.quick_chat_opened) {
+                        self.apply(Action::CloseChat, ctx);
+                    }
+                } else if let Some(chat) = self
+                    .call
+                    .as_ref()
+                    .map(|call| call.chat.clone())
+                    .filter(|_| crate::ui::quick_chat::available(self))
+                {
+                    if self.open_chat.as_deref() != Some(chat.as_str()) {
+                        self.open_chat(chat);
+                        self.quick_chat_opened = self.open_chat.is_some();
+                    }
+                    self.quick_chat_open = true;
+                    self.focus_composer = true;
                 }
             }
             Action::CloseChat => {

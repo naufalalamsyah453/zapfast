@@ -785,6 +785,15 @@ your face happens on this computer only. Your own picture in
 the corner shows what the other side receives. Turning it on or off opens the
 camera again, and the choice is kept for later calls.
 
+**Development builds** also have a **Quick chat** button next to the microphone
+button in the floating call window. It shows only after you close the main
+ZapFast window, when the call window is all that is left. Quick chat opens a
+strip under the call, so the window grows downward and the call keeps its
+size. The strip shows the last four messages of the call's chat, yours and
+theirs, and a field to reply, with emoji and stickers as in the main window.
+Drag the handle at the bottom edge to make the strip taller or shorter; the
+call does not change. The strip is as wide as the call window.
+
 Calls open the system's default microphone and speaker, and the first camera.
 The pickers move a call to another device while it runs without changing your
 system's defaults; a device that goes away falls back to the default, and the
