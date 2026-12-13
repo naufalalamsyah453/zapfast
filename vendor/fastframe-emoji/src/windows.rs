@@ -432,6 +432,8 @@ mod tests {
             );
         }
         assert!(renderer.render("😀\u{200D}😀", 72).is_none());
+        // No font has this one: the box for it is not a picture.
+        assert!(renderer.render("\u{10FFFD}", 72).is_none());
         let scotland = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
         assert!(renderer.render(scotland, 72).is_none());
     }
