@@ -161,8 +161,6 @@ pub struct Item {
     pub content: Content,
     pub background: Option<u32>,
     pub backdrop: Option<Vec<u8>>,
-    /// Its author deleted it, and it was kept here until it expires.
-    pub withdrawn: bool,
 }
 
 /// A small, blurred media backdrop, prepared once outside the drawing loop.
@@ -236,7 +234,6 @@ mod tests {
     #[test]
     fn status_lifetime_is_measured_from_publication() {
         let item = Item {
-            withdrawn: false,
             id: "status".into(),
             sender: "sender".into(),
             name: None,
@@ -350,7 +347,6 @@ mod playback_tests {
     #[test]
     fn stories_advance_chronologically_before_switching_contacts() {
         let make = |sender: &str, id: &str, at| Item {
-            withdrawn: false,
             id: id.into(),
             sender: sender.into(),
             name: None,
