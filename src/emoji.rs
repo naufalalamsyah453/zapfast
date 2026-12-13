@@ -1,8 +1,8 @@
-//! Colour emoji in the platform's own style, from fastframe-emoji: Apple
-//! Color Emoji on macOS, Segoe UI Emoji on Windows, the desktop's emoji font
-//! on Linux, and the bundled Noto Color Emoji for whatever they lack (the
-//! country flags Segoe UI Emoji has none of, or a desktop without an emoji
-//! font).
+//! Colour emoji from fastframe-emoji: Apple Color Emoji on macOS, the
+//! desktop's emoji font on Linux, and the bundled Noto Color Emoji for
+//! whatever they lack. Windows draws every emoji with the bundled font, so
+//! they share one style: Segoe UI Emoji has no country flags and lacks the
+//! newest emoji.
 //!
 //! Layout replaces each emoji sequence with a transparent placeholder, and
 //! its picture is painted over it. New pictures are drawn on a worker
@@ -46,6 +46,7 @@ fn setup() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         fastframe_emoji::EmojiSetup::default()
+            .system(!cfg!(windows))
             .bundled(BUNDLED)
             .synchronous(cfg!(any(test, feature = "demo")))
             .install();
