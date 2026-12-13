@@ -68,6 +68,16 @@ pub enum FontChoice {
 impl FontChoice {
     pub const ALL: [FontChoice; 2] = [Self::System, Self::Inter];
 
+    /// Inter on Windows, whose Segoe UI draws jagged and uneven here (its
+    /// hinting is made for ClearType); the platform's own font elsewhere.
+    pub fn platform_default() -> Self {
+        if cfg!(windows) {
+            Self::Inter
+        } else {
+            Self::System
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::System => "System",
@@ -577,7 +587,7 @@ impl Default for Settings {
             version: SETTINGS_VERSION,
             theme: ThemeChoice::System,
             messages_theme: false,
-            font: FontChoice::System,
+            font: FontChoice::platform_default(),
             custom_titlebar: false,
             interface_language: None,
             custom_theme: None,
@@ -644,7 +654,9 @@ impl Default for Settings {
 ///
 /// 1. The wallpaper colours that were the defaults (Beige, and Black in dark
 ///    mode) become [`WallpaperColor::Theme`], the new default.
-pub const SETTINGS_VERSION: u32 = 1;
+/// 2. On Windows the interface font moves to Inter once
+///    ([`FontChoice::platform_default`]).
+pub const SETTINGS_VERSION: u32 = 2;
 
 /// Optional build-time GIPHY key from `ZAPFAST_GIPHY_KEY`.
 /// The previous name remains accepted for existing build setups.
@@ -804,6 +816,9 @@ impl Settings {
             if self.dark_wallpaper_color == WallpaperColor::Black {
                 self.dark_wallpaper_color = WallpaperColor::Theme;
             }
+        }
+        if self.version < 2 {
+            self.font = FontChoice::platform_default();
         }
         self.version = self.version.max(SETTINGS_VERSION);
     }
@@ -1073,6 +1088,21 @@ mod tests {
         }
     }
 
+    /// The move to the platform's default happens once: System chosen again
+    /// afterwards is kept.
+    #[test]
+    fn the_font_moves_to_the_platform_default_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"version":1,"font":"system"}"#).unwrap();
+        let mut settings = Settings::load(&path);
+        assert_eq!(settings.font, FontChoice::platform_default());
+
+        settings.font = FontChoice::System;
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).font, FontChoice::System);
+    }
+
     #[test]
     fn earlier_bundled_sound_names_still_load() {
         let settings: Settings =
@@ -1093,11 +1123,11 @@ mod tests {
     }
 
     /// Settings written before the font could be chosen draw with the
-    /// platform's; the choice is saved by name.
+    /// platform's default; the choice is saved by name.
     #[test]
     fn the_font_defaults_to_the_platform_and_is_saved_by_name() {
         let older: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
-        assert_eq!(older.font, FontChoice::System);
+        assert_eq!(older.font, FontChoice::platform_default());
         let chosen: Settings = serde_json::from_str(r#"{"font":"inter"}"#).unwrap();
         assert_eq!(chosen.font, FontChoice::Inter);
         let saved = serde_json::to_value(&chosen).unwrap();
