@@ -368,3 +368,9 @@ opt-level = 2
 # Compiles the PO catalogs to Rust, leaving out unfinished entries. Ordinary
 # builds do not need gettext tools.
 fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1", features = ["build"] }
+
+# This fork's fixes to fastframe-emoji v0.17.1 (see vendor/fastframe-emoji):
+# emoji Segoe UI Emoji lacks no longer show as an empty box, and small emoji
+# are sampled with mipmaps. Drop once fastframe carries both.
+[patch."https://github.com/crmne/fastframe"]
+fastframe-emoji = { path = "vendor/fastframe-emoji" }
