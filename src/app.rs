@@ -22463,7 +22463,8 @@ mod tests {
         let mut app = app();
         let ctx = egui::Context::default();
         app.attach(&ctx);
-        assert_eq!(app.settings.font, FontChoice::System);
+        assert_eq!(app.settings.font, FontChoice::platform_default());
+        app.apply(Action::SetFont(FontChoice::System), &ctx);
         app.apply(Action::SetFont(FontChoice::Inter), &ctx);
         assert_eq!(app.settings.font, FontChoice::Inter);
         assert!(crate::theme::inter_chosen());
