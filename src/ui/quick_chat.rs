@@ -79,7 +79,7 @@ pub(crate) fn extent(ctx: &egui::Context, app: &mut App, window: Rect) -> f32 {
     } else {
         0.0
     };
-    let extent = ctx.animate_value_with_time(egui::Id::new("quick-chat-slide"), target, SLIDE);
+    let extent = ctx.animate_value_with_time(egui::Id::unique("quick-chat-slide"), target, SLIDE);
     let moved = (extent - app.quick_extent).abs() > 0.5;
     if moved {
         let base = *app.quick_base.get_or_insert(base);
@@ -131,7 +131,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App, window: Rect, extent: f32) 
     // A click on the strip is not the window's.
     ui.interact(
         clip,
-        egui::Id::new("quick-chat-body"),
+        egui::Id::unique("quick-chat-body"),
         Sense::click_and_drag(),
     );
     let inner = Rect::from_min_max(
@@ -171,7 +171,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App, window: Rect, extent: f32) 
         egui::pos2(window.right(), window.bottom() - EDGE),
     );
     if (extent - height).abs() < 1.0 {
-        let response = ui.interact(grip, egui::Id::new("quick-chat-grip"), Sense::drag());
+        let response = ui.interact(grip, egui::Id::unique("quick-chat-grip"), Sense::drag());
         if response.hovered() || response.dragged() {
             ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }

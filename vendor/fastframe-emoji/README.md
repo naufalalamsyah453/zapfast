@@ -43,12 +43,13 @@ egui's text shapes (an app's own renderer) is out of its reach; see
 `Emoji::render`.
 
 The picture fills the space egui laid the emoji out in. The apps' egui
-fork (crmne/egui `apps-0.36`) lays every emoji cluster out one emoji wide,
+fork (crmne/egui `apps-0.38`) lays every emoji cluster out one emoji wide,
 however the monochrome font draws it, so a family, a keycap and a 😀 are the
 same size and cursors, selection and widget sizes agree with the pictures.
-Stock egui 0.36 lays a sequence the monochrome font does not join out as
-its parts (a family as three people, a keycap as its digit), and the
-picture fills that wider or narrower space. Lay out text where that matters
+Stock egui 0.38 lays a sequence the monochrome font joins (a family, a skin
+tone) out one emoji wide too, but one it does not join out as its parts (a
+keycap as the glyphs its font draws), and the picture fills that wider
+space. Lay out text where that matters
 with `append`, which gives every emoji one placeholder's width.
 
 ### Selectable placeholders
@@ -77,7 +78,7 @@ Apps choose:
 ```rust
 EmojiSetup::default()
     .system(true)        // the platform's emoji font (the default)
-    .bundled(noto)       // a CBDT or sbix font for what it lacks
+    .bundled(noto)       // a CBDT, sbix or COLR font for what it lacks
     .synchronous(demo)   // draw inside the frame, for screenshot tests
     .install();
 fastframe_emoji::prewarm(ctx, picker_page);   // queue pictures early
@@ -88,7 +89,7 @@ let picture = fastframe_emoji::get().render("👍🏽", 48); // outside egui
 
 | Platform | System font | Joined by | Drawn by |
 | --- | --- | --- | --- |
-| Linux | fontconfig's `emoji:color=true` (asked through `fc-match`), else a colour bitmap face found in the font directories, in fontconfig's order of preference | harfrust (GSUB) | skrifa's CBDT strikes |
+| Linux | fontconfig's `emoji:color=true` (asked through `fc-match`), else a colour face found in the font directories, in fontconfig's order of preference, bitmap faces first | harfrust (GSUB) | skrifa's CBDT strikes, or vello_cpu for COLR v0 and v1 (Noto-COLRv1, Fluent Emoji, Segoe UI Emoji) |
 | macOS | `/System/Library/Fonts/Apple Color Emoji.ttc`, mapped | harfrust (AAT `morx`) | skrifa's sbix strikes |
 | Windows | Segoe UI Emoji | DirectWrite | Direct2D (COLR) |
 
@@ -96,7 +97,9 @@ The bundled font is shaped and drawn like the Linux one. Each cluster is
 tried whole, then without U+FE0F, then with trailing parts dropped, and
 every font is asked for each form before a part is dropped. Segoe UI Emoji
 has no country or subdivision flags, so on Windows those come from the
-bundled font.
+bundled font. Without one, the plugin spells a country flag out as its two
+letters (🇳🇱 as NL) in the text's own font and colour, as browsers on
+Windows show it.
 
 Pictures are framed in the emoji font's own cell (one advance wide, ascent
 plus descent tall), so each platform's emoji sit on the text as that
@@ -116,5 +119,5 @@ joining Apple's sequences with harfrust over a mapped font is GM's
 
 ## Licences
 
-The code is MIT. The test fixture is a subset of Noto Color Emoji, under
-the SIL Open Font License 1.1.
+The code is MIT. The test fixtures include subsets of Noto Color Emoji and
+Noto-COLRv1, under the SIL Open Font License 1.1.

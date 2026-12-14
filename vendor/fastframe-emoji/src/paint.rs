@@ -45,7 +45,7 @@ struct Textures {
 impl Cache {
     fn of(ctx: &egui::Context) -> Self {
         ctx.data_mut(|data| {
-            data.get_temp_mut_or_default::<Cache>(egui::Id::new("fastframe-emoji"))
+            data.get_temp_mut_or_default::<Cache>(egui::Id::unique("fastframe-emoji"))
                 .clone()
         })
     }
@@ -227,7 +227,7 @@ pub fn paint_cluster(ui: &egui::Ui, cluster: &str, rect: Rect) {
     let painter = ui.painter();
     match texture(ui.ctx(), cluster) {
         Some(Some(texture)) => {
-            let image_rect = fit(rect, texture.size_vec2());
+            let image_rect = fit(rect, texture.resolution_vec2());
             painter.image(
                 texture.id(),
                 image_rect,
@@ -338,7 +338,7 @@ mod tests {
     fn install() {
         EmojiSetup::default()
             .system(false)
-            .bundled(crate::bitmap::tests::NOTO_SUBSET)
+            .bundled(crate::font::tests::NOTO_SUBSET)
             .synchronous(true)
             .install();
         assert!(available());

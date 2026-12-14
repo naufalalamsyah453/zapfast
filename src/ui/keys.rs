@@ -61,6 +61,9 @@ fn camera_keys(app: &mut App, ctx: &egui::Context) {
 pub fn handle(app: &mut App, ctx: &egui::Context) {
     // A focused menu takes what is typed before any shortcut sees it.
     super::widgets::menu_letters(ctx);
+    if ctx.input_mut(take_quit) {
+        app.actions.push(Action::Quit);
+    }
     if app.camera.is_some() {
         camera_keys(app, ctx);
         return;
@@ -82,7 +85,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     let find = find_action(app);
     let archive = archive_action(app);
     let next_account = next_account_action(app);
-    let composer_focused = ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text")));
+    let composer_focused = ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text")));
     // Home/End (and Ctrl+End) move the text cursor in a field with text in
     // it, as in any editor; they scroll the chat only from an empty composer
     // or with no field focused.
@@ -90,9 +93,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         jump_keys_reach_chat(editing_text, composer_focused, app.composer.is_empty());
     let mut actions = Vec::new();
     ctx.input_mut(|input| {
-        if take_quit(input) {
-            actions.push(Action::Quit);
-        }
         // The message list's key counts only with its modifier alone:
         // `consume_key` would also take Alt+Shift+2, and on macOS
         // Command+Control+2, which is Command+2's chat.
@@ -202,6 +202,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             match take_destination(input) {
                 Some(1) => actions.extend(super::rail::Destination::Chats.actions(app)),
                 Some(2) => actions.extend(super::rail::Destination::Calls.actions(app)),
+                Some(3) => actions.extend(super::rail::Destination::Updates.actions(app)),
+                Some(4) => actions.extend(super::rail::Destination::Communities.actions(app)),
                 _ => {}
             }
         }
@@ -209,7 +211,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     drop_shortcut_text(ctx);
     // Escape cancels the topmost state. Menus handle Escape themselves.
     let menu_open = egui::Popup::is_any_open(ctx);
-    let search_focused = ctx.memory(|memory| memory.has_focus(egui::Id::new("chat-search")));
+    let search_focused = ctx.memory(|memory| memory.has_focus(egui::Id::unique("chat-search")));
     if app.chat_view()
         && app.selection.as_ref().is_some_and(|(chat, selected)| {
             app.open_chat.as_ref() == Some(chat) && !selected.is_empty()
@@ -315,6 +317,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             // Taken here, the key never reaches the selection bar, and
             // would otherwise fall through to closing the chat.
             actions.push(Action::CancelSelection);
+        } else if app.show_all_unread && app.page == Page::Chats {
+            actions.push(Action::ShowAllUnread(false));
         } else if app.show_starred {
             actions.push(Action::ToggleStarred);
         } else if app.chat_search_visible() && app.chat_search_calendar {
@@ -349,10 +353,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CloseContactEdit);
         } else if app.info_visible() {
             // After what the composer was in the middle of: the media view
-            // goes back to the overview, and the overview closes the panel.
+            // and the members page go back to the overview, and the
+            // overview closes the panel.
             let media = matches!(
                 app.info.as_ref().map(|info| info.view),
-                Some(InfoView::Media(_))
+                Some(InfoView::Media(_) | InfoView::Members)
             );
             actions.push(if media {
                 Action::ShowInfo(InfoView::Overview)
@@ -365,11 +370,23 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::SearchSettings(String::new()));
         } else if app.page == Page::Calls && app.new_call {
             actions.push(Action::ShowNewCall(false));
+        } else if app.page == Page::Updates && app.status_composing {
+            actions.push(Action::ComposeStatus);
+        } else if app.page == Page::Updates && app.status_viewer.is_some() {
+            actions.push(Action::CloseStatusViewer);
         } else if app.page == Page::Calls && super::narrow(ctx) && app.call_picked() {
             // A narrow window shows the picked call's chat over the history:
             // Escape goes back to it, as the chat's Back does.
             actions.push(Action::CloseChat);
-        } else if app.page == Page::Settings || app.page == Page::Calls {
+        } else if app.page == Page::Communities && app.open_chat.is_some() {
+            actions.push(Action::CloseChat);
+        } else if app.page == Page::Communities && app.selected_community.is_some() {
+            actions.push(Action::SelectCommunity(None));
+        } else if app.page == Page::Settings
+            || app.page == Page::Calls
+            || app.page == Page::Updates
+            || app.page == Page::Communities
+        {
             actions.push(Action::Open(Page::Chats));
         } else if search_focused || !app.search.is_empty() {
             if !app.search.is_empty() {
@@ -384,6 +401,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CloseChat);
         } else if app.locked_folder {
             actions.push(Action::CloseLockedFolder);
+        } else if app.show_archived {
+            // As the locked folder above and WhatsApp Web: with no chat open,
+            // Escape goes back from the archive to the chats.
+            actions.push(Action::ShowArchived(false));
         }
     }
     if escape {
@@ -434,7 +455,16 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         // is: a chat without a message field then hands its focus to the
         // message list rather than to nothing.
         ctx.data_mut(|data| data.insert_temp(crate::theme::keyboard_focus_id(), true));
-        let visible = app.visible_chats();
+        let every = app.show_all_unread && app.page == Page::Chats;
+        if every {
+            // The rows of every account's unread chats, each in its account.
+            actions.extend(all_unread_step(&app.all_unread, step, number));
+        }
+        let visible = if every {
+            Vec::new()
+        } else {
+            app.visible_chats()
+        };
         if !visible.is_empty() {
             let current = app
                 .open_chat
@@ -483,6 +513,28 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         actions.push(Action::Edit(id));
     }
     app.actions.extend(actions);
+}
+
+/// What Ctrl+1..9 (`number`) or Alt+Up/Down (`step`) opens among every
+/// account's unread chats: the row at that place, or the one beside the
+/// open chat's, in the row's own account.
+fn all_unread_step(
+    rows: &[crate::app::UnreadRow],
+    step: i64,
+    number: Option<usize>,
+) -> Option<Action> {
+    if rows.is_empty() {
+        return None;
+    }
+    let current = rows.iter().position(|row| row.open);
+    let next = number.unwrap_or_else(|| match current {
+        Some(index) => (index as i64 + step).rem_euclid(rows.len() as i64) as usize,
+        None => 0,
+    });
+    rows.get(next).map(|row| Action::OpenUnreadIn {
+        account: row.account.clone(),
+        chat: row.chat.clone(),
+    })
 }
 
 /// Recognizes native Copy and plain Command/Ctrl+C presses.
@@ -664,9 +716,10 @@ fn take_chat_number(input: &mut egui::InputState) -> Option<usize> {
     number
 }
 
-/// Takes Ctrl+Shift+1 or Ctrl+Shift+2 (Cmd on macOS), the rail's Chats and
-/// Calls, and says which. It goes by the key's place on the keyboard: with
-/// Shift held, each layout reports the digit as a symbol of its own.
+/// Takes Ctrl+Shift+1 to Ctrl+Shift+4 (Cmd on macOS), the rail's Chats,
+/// Calls, Updates and Communities, and says which. It goes by the key's place
+/// on the keyboard: with Shift held, each layout reports the digit as a
+/// symbol of its own.
 fn take_destination(input: &mut egui::InputState) -> Option<u8> {
     let mut destination = None;
     input.events.retain(|event| {
@@ -683,6 +736,8 @@ fn take_destination(input: &mut egui::InputState) -> Option<u8> {
             destination = match physical_key.unwrap_or(*key) {
                 Key::Num1 => Some(1),
                 Key::Num2 => Some(2),
+                Key::Num3 => Some(3),
+                Key::Num4 => Some(4),
                 _ => None,
             };
             return destination.is_none();
@@ -1054,7 +1109,9 @@ fn sticker_view_keys(app: &mut App, ctx: &egui::Context) {
 fn find_action(app: &App) -> Action {
     match app.page {
         Page::Settings => Action::FocusSettingsSearch,
-        Page::Chats | Page::Calls if app.open_chat.is_some() => Action::OpenChatSearch,
+        Page::Chats | Page::Calls | Page::Communities if app.open_chat.is_some() => {
+            Action::OpenChatSearch
+        }
         _ => Action::FocusSearch,
     }
 }
@@ -1145,11 +1202,13 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+1..9", "Open a chat by its position in the chat list"),
     ("Ctrl+Shift+1", "Chats"),
     ("Ctrl+Shift+2", "Calls"),
+    ("Ctrl+Shift+3", "Updates"),
+    ("Ctrl+Shift+4", "Communities"),
     ("↑", "Edit the previous message (when the input is empty)"),
     ("Enter", "Send (Shift+Enter for a new line)"),
     (
         "Escape",
-        "Dismiss the current action, return from search, Calls or Starred, or close the chat",
+        "Dismiss the current action, close the chat, or return from search, Calls, Starred or Archived",
     ),
     ("Ctrl+N", "New chat or message yourself"),
     ("Ctrl+E", "Archive or unarchive the open chat"),
@@ -1198,6 +1257,111 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Q", "Quit"),
 ];
 
+/// What a shortcut does, in the reader's language. The table keeps each
+/// description's English words, which never change under it; this is where
+/// each is said.
+pub fn does(locale: crate::i18n::Locale, what: &'static str) -> std::borrow::Cow<'static, str> {
+    use crate::i18n::gettext;
+    match what {
+        "Search chats" => gettext(locale, "Search chats"),
+        "Search the open chat or the settings" => {
+            gettext(locale, "Search the open chat or the settings")
+        }
+        "Walk the open chat's search results and jump to one" => gettext(
+            locale,
+            "Walk the open chat's search results and jump to one",
+        ),
+        "Focus the message input" => gettext(locale, "Focus the message input"),
+        "Previous / next chat" => gettext(locale, "Previous / next chat"),
+        "Previous / next chat, as in WhatsApp" => {
+            gettext(locale, "Previous / next chat, as in WhatsApp")
+        }
+        "Open a chat by its position in the chat list" => {
+            gettext(locale, "Open a chat by its position in the chat list")
+        }
+        "Chats" => gettext(locale, "Chats"),
+        "Calls" => gettext(locale, "Calls"),
+        "Updates" => gettext(locale, "Updates"),
+        "Communities" => gettext(locale, "Communities"),
+        "Edit the previous message (when the input is empty)" => gettext(
+            locale,
+            "Edit the previous message (when the input is empty)",
+        ),
+        "Send (Shift+Enter for a new line)" => gettext(locale, "Send (Shift+Enter for a new line)"),
+        "Dismiss the current action, close the chat, or return from search, Calls, Starred or Archived" => {
+            gettext(
+                locale,
+                "Dismiss the current action, close the chat, or return from search, Calls, Starred or Archived",
+            )
+        }
+        "New chat or message yourself" => gettext(locale, "New chat or message yourself"),
+        "Archive or unarchive the open chat" => {
+            gettext(locale, "Archive or unarchive the open chat")
+        }
+        "Switch to the next linked number" => gettext(locale, "Switch to the next linked number"),
+        "Paste text, or stage a picture from the clipboard" => {
+            gettext(locale, "Paste text, or stage a picture from the clipboard")
+        }
+        "Copy the selected messages" => gettext(locale, "Copy the selected messages"),
+        "Collapse or expand the chat list" => gettext(locale, "Collapse or expand the chat list"),
+        "Jump to the newest message (when the input is empty)" => gettext(
+            locale,
+            "Jump to the newest message (when the input is empty)",
+        ),
+        "Go to the message list" => gettext(locale, "Go to the message list"),
+        "Move through messages (in the message list)" => {
+            gettext(locale, "Move through messages (in the message list)")
+        }
+        "Message menu (in the message list)" => {
+            gettext(locale, "Message menu (in the message list)")
+        }
+        "Reply to the message (in the message list)" => {
+            gettext(locale, "Reply to the message (in the message list)")
+        }
+        "React to the message (in the message list)" => {
+            gettext(locale, "React to the message (in the message list)")
+        }
+        "Copy the message (in the message list)" => {
+            gettext(locale, "Copy the message (in the message list)")
+        }
+        "Forward the message (in the message list)" => {
+            gettext(locale, "Forward the message (in the message list)")
+        }
+        "Delete the message for me (in the message list)" => {
+            gettext(locale, "Delete the message for me (in the message list)")
+        }
+        "Delete the message for everyone (in the message list)" => gettext(
+            locale,
+            "Delete the message for everyone (in the message list)",
+        ),
+        "Go to the replied message (in the message list)" => {
+            gettext(locale, "Go to the replied message (in the message list)")
+        }
+        "Scroll the open chat by a page" => gettext(locale, "Scroll the open chat by a page"),
+        "Top / bottom of the open chat (when the input is empty)" => gettext(
+            locale,
+            "Top / bottom of the open chat (when the input is empty)",
+        ),
+        "Settings" => gettext(locale, "Settings"),
+        "Zoom in / out" => gettext(locale, "Zoom in / out"),
+        "Reset zoom" => gettext(locale, "Reset zoom"),
+        "Previous / next item in the media viewer" => {
+            gettext(locale, "Previous / next item in the media viewer")
+        }
+        "Keyboard shortcuts (? when not typing)" => {
+            gettext(locale, "Keyboard shortcuts (? when not typing)")
+        }
+        "Lock ZapFast (with an app lock password)" => {
+            gettext(locale, "Lock ZapFast (with an app lock password)")
+        }
+        "Close the window (ZapFast remains in the tray)" => {
+            gettext(locale, "Close the window (ZapFast remains in the tray)")
+        }
+        "Quit" => gettext(locale, "Quit"),
+        other => other.into(),
+    }
+}
+
 /// Uses Command and Option labels on macOS.
 pub fn label(keys: &str) -> String {
     if cfg!(target_os = "macos") {
@@ -1213,6 +1377,35 @@ pub fn label(keys: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every description the shortcuts dialog shows is asked for by its own
+    /// literal, so a catalog can translate it, and a language without the
+    /// words keeps the English.
+    #[test]
+    fn every_shortcut_description_is_said_through_gettext() {
+        let source = include_str!("keys.rs");
+        // The function's own text, however rustfmt lays it out.
+        let said = source
+            .split("pub fn does(")
+            .nth(1)
+            .and_then(|rest| {
+                rest.split(
+                    "
+}
+",
+                )
+                .next()
+            })
+            .expect("the function that says them");
+        let english = crate::i18n::Locale::default();
+        for (_, what) in SHORTCUTS {
+            assert!(
+                said.contains(&format!("\"{what}\"")),
+                "{what:?} is not said by its own literal"
+            );
+            assert_eq!(does(english, what), *what);
+        }
+    }
 
     /// An app whose open chat holds `messages`, by id and content, in order,
     /// with the folder it keeps its files in, which goes when dropped.
@@ -1571,7 +1764,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                ui.memory_mut(|memory| memory.request_focus(egui::Id::new("composer-text")));
+                ui.memory_mut(|memory| memory.request_focus(egui::Id::unique("composer-text")));
                 handle(&mut app, ui.ctx());
             },
         );
@@ -1807,8 +2000,8 @@ mod tests {
         let ctx = egui::Context::default();
         let cropper =
             egui::LayerId::new(egui::Order::Foreground, crate::ui::image_editor::area_id());
-        let above = egui::Id::new("fixture-window-button");
-        let under = egui::Id::new("fixture-field-under");
+        let above = egui::Id::unique("fixture-window-button");
+        let under = egui::Id::unique("fixture-field-under");
         let place = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(40.0, 40.0));
         let enter = |app: &mut App, focus: egui::Id| {
             app.actions.clear();
@@ -1835,12 +2028,12 @@ mod tests {
                         }
                         let ctx = ui.ctx().clone();
                         ctx.memory_mut(|memory| memory.set_modal_layer(cropper));
-                        egui::Area::new(egui::Id::new("fixture-under"))
+                        egui::Area::new(egui::Id::unique("fixture-under"))
                             .order(egui::Order::Middle)
                             .show(&ctx, |ui| {
                                 ui.interact(place, under, egui::Sense::click());
                             });
-                        egui::Area::new(egui::Id::new("fixture-above"))
+                        egui::Area::new(egui::Id::unique("fixture-above"))
                             .order(egui::Order::Tooltip)
                             .show(&ctx, |ui| {
                                 ui.interact(place, above, egui::Sense::click());
@@ -1901,6 +2094,36 @@ mod tests {
             app.actions.as_slice(),
             [Action::Open(Page::Chats)]
         ));
+    }
+
+    #[test]
+    fn escape_closes_the_chat_then_leaves_the_archive() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        )
+        .0;
+        app.page = Page::Chats;
+        app.show_archived = true;
+        app.open_chat = Some("fixture".into());
+        let ctx = egui::Context::default();
+        escape(&mut app, &ctx);
+        assert!(
+            matches!(app.actions.as_slice(), [Action::CloseChat]),
+            "the open chat closes first"
+        );
+        app.actions.clear();
+        app.open_chat = None;
+        escape(&mut app, &ctx);
+        assert!(matches!(
+            app.actions.as_slice(),
+            [Action::ShowArchived(false)]
+        ));
+        app.actions.clear();
+        app.show_archived = false;
+        escape(&mut app, &ctx);
+        assert!(app.actions.is_empty(), "the chats have nothing to leave");
     }
 
     #[test]
@@ -1975,7 +2198,7 @@ mod tests {
         assert!(matches!(app.actions.as_slice(), [Action::ClearPending]));
         app.actions.clear();
         app.pending.clear();
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("composer-text")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("composer-text")));
         escape(&mut app, &ctx);
         assert!(
             matches!(app.actions.as_slice(), [Action::CloseInfo]),
@@ -2189,6 +2412,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// egui's own quit binding is off, so the quit shortcut must also reach
+    /// past the screens that take every other key, such as the media viewer.
+    #[test]
+    fn the_quit_shortcut_quits_over_the_media_viewer() {
+        let (_root, mut app, _) = app_with_chats(1);
+        let ctx = egui::Context::default();
+        app.image_preview = Some(crate::image_preview::PreviewState::new(
+            None,
+            "1@s.whatsapp.net".into(),
+            "m1".into(),
+        ));
+        assert!(!press(&mut app, &ctx, Key::Q, Modifiers::COMMAND));
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Quit))
+        );
+        app.actions.clear();
+        // The viewer swallows typing itself, so only the quit is checked.
+        press(&mut app, &ctx, Key::Q, Modifiers::COMMAND | Modifiers::ALT);
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::Quit))
+        );
     }
 
     /// Q without the command key, with or without Shift or Alt (Option+Q on
@@ -2417,6 +2667,15 @@ mod tests {
             "Calls is not a toggle"
         );
         assert_eq!(
+            shifted(&mut app, Key::Num4, Key::Num4),
+            [Action::Open(Page::Communities)]
+        );
+        app.page = Page::Communities;
+        assert!(
+            shifted(&mut app, Key::Num4, Key::Num4).is_empty(),
+            "Communities is not a toggle"
+        );
+        assert_eq!(
             shifted(&mut app, Key::Exclamationmark, Key::Num1),
             [Action::Open(Page::Chats)]
         );
@@ -2427,8 +2686,60 @@ mod tests {
             [Action::ToggleStarred]
         );
         app.show_starred = false;
+        app.show_all_unread = true;
+        assert_eq!(
+            shifted(&mut app, Key::Exclamationmark, Key::Num1),
+            [Action::ShowAllUnread(false)]
+        );
+        // Escape leaves every account's unread chats too, but over Settings
+        // it closes Settings first.
+        assert!(!press(&mut app, &ctx, Key::Escape, Modifiers::NONE));
+        assert!(app.actions.contains(&Action::ShowAllUnread(false)));
+        app.actions.clear();
+        app.page = Page::Settings;
+        press(&mut app, &ctx, Key::Escape, Modifiers::NONE);
+        assert!(!app.actions.contains(&Action::ShowAllUnread(false)));
+        app.actions.clear();
+        app.page = Page::Chats;
+        app.show_all_unread = false;
         assert!(!press(&mut app, &ctx, Key::Num2, Modifiers::COMMAND));
         assert!(app.actions.contains(&Action::OpenChat(ids[1].clone())));
+    }
+
+    /// Ctrl+1..9 and Alt+Up/Down walk every account's unread chats by their
+    /// rows, each opened in its own account.
+    #[test]
+    fn chat_shortcuts_walk_every_accounts_unread_rows() {
+        let row = |account: &str, chat: &str, open: bool| crate::app::UnreadRow {
+            account: crate::model::AccountId::parse(account).unwrap(),
+            account_me: String::new(),
+            account_name: String::new(),
+            account_picture: None,
+            chat: chat.into(),
+            title: String::new(),
+            picture: None,
+            preview: String::new(),
+            last_activity: 0,
+            unread: 1,
+            marked_unread: false,
+            muted: false,
+            mention: false,
+            open,
+        };
+        let opens = |action: Option<Action>, account: &str, chat: &str| {
+            matches!(action, Some(Action::OpenUnreadIn { account: a, chat: c })
+                if a.as_str() == account && c == chat)
+        };
+        let rows = [
+            row("2", "a", false),
+            row("1", "b", true),
+            row("2", "c", false),
+        ];
+        assert!(opens(all_unread_step(&rows, 0, Some(0)), "2", "a"));
+        assert!(opens(all_unread_step(&rows, 1, None), "2", "c"));
+        assert!(opens(all_unread_step(&rows, -1, None), "2", "a"));
+        assert!(all_unread_step(&rows, 0, Some(5)).is_none());
+        assert!(all_unread_step(&[], 1, None).is_none());
     }
 
     #[test]

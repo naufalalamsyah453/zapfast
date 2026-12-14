@@ -83,7 +83,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // The whole window, minus the strip macOS keeps for the traffic lights.
     let screen = ctx.content_rect();
     let screen = screen.with_min_y(screen.top() + theme::titlebar_inset(ctx));
-    egui::Area::new(egui::Id::new(SURFACE))
+    egui::Area::new(egui::Id::unique(SURFACE))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
@@ -99,7 +99,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             // drawn underneath.
             ui.interact(
                 screen,
-                egui::Id::new(SURFACE).with("backdrop"),
+                egui::Id::unique(SURFACE).with("backdrop"),
                 egui::Sense::click_and_drag(),
             );
             // Where ZapFast draws the title bar, the screen's top drags the
@@ -464,7 +464,7 @@ fn keep_pip_level(app: &mut App, ctx: &egui::Context) {
 fn pip_window_drag(ui: &mut egui::Ui, app: &mut App, rect: Rect) {
     let response = ui.interact(
         rect,
-        egui::Id::new(PIP).with("window-body"),
+        egui::Id::unique(PIP).with("window-body"),
         egui::Sense::click_and_drag(),
     );
     if response.drag_started_by(egui::PointerButton::Primary) {
@@ -529,7 +529,7 @@ fn pip_window_edges(ui: &mut egui::Ui, rect: Rect) {
     for (index, (zone, toward)) in pip_resize_zones(rect).into_iter().enumerate() {
         let response = ui.interact(
             zone,
-            egui::Id::new(PIP).with(("window-edge", index)),
+            egui::Id::unique(PIP).with(("window-edge", index)),
             egui::Sense::drag(),
         );
         if response.drag_started_by(egui::PointerButton::Primary) {
@@ -556,7 +556,7 @@ fn pip_window_grip(ui: &mut egui::Ui, app: &mut App, rect: Rect) {
     );
     let response = ui.interact(
         grip,
-        egui::Id::new(PIP).with("window-resize"),
+        egui::Id::unique(PIP).with("window-resize"),
         egui::Sense::click_and_drag(),
     );
     if response.drag_started_by(egui::PointerButton::Primary) {
@@ -596,7 +596,7 @@ fn pip_overlay(app: &mut App, ctx: &egui::Context) {
     );
     app.call_pip_pos = Some(pos);
     let palette = app.palette;
-    egui::Area::new(egui::Id::new(PIP))
+    egui::Area::new(egui::Id::unique(PIP))
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .constrain_to(bounds)
@@ -663,7 +663,7 @@ fn pip_drag(
 ) {
     let response = ui.interact(
         rect,
-        egui::Id::new(PIP).with("body"),
+        egui::Id::unique(PIP).with("body"),
         egui::Sense::click_and_drag(),
     );
     if response.double_clicked() {
@@ -756,7 +756,8 @@ fn pip_tiles(
                 if let Some(kept) = kept {
                     app.call_member_textures.insert(person.id.clone(), kept);
                 }
-                video_tile(ui, &person.name, texture, image_size(&image), tile);
+                let uv = cover_uv(image_size(&image), tile.size());
+                video_tile(ui, &person.name, texture, uv, tile);
             }
             None => person_tile(ui, locale, palette, person, tile),
         }
@@ -823,7 +824,7 @@ fn pip_overlay_grip(ui: &mut egui::Ui, app: &mut App, size: egui::Vec2, bounds: 
     );
     let response = ui.interact(
         grip,
-        egui::Id::new(PIP).with("resize"),
+        egui::Id::unique(PIP).with("resize"),
         egui::Sense::click_and_drag(),
     );
     if response.dragged() {
@@ -1100,7 +1101,7 @@ fn open_panel(
     // Clicks between the controls stay on the plate.
     ui.interact(
         plate,
-        egui::Id::new(SURFACE).with("panel"),
+        egui::Id::unique(SURFACE).with("panel"),
         egui::Sense::click_and_drag(),
     );
     let inside = plate.shrink2(vec2(12.0, 8.0));
@@ -1188,7 +1189,7 @@ fn corner_buttons(
     });
 }
 
-/// Our own camera, in the top corner at its own shape.
+/// Our own camera, in the top corner at its own shape and mirrored.
 fn own_preview(
     ui: &mut egui::Ui,
     app: &mut App,
@@ -1217,6 +1218,7 @@ fn own_preview(
             &image,
         );
         egui::Image::new((texture, size))
+            .uv(mirrored(WHOLE_PICTURE))
             .corner_radius(CornerRadius::same(12))
             .paint_at(ui, at);
         ui.painter().rect_stroke(
@@ -1618,20 +1620,16 @@ fn framing_rows(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &P
         spacing.slider_width = (room - 110.0).clamp(60.0, 110.0);
         // The sliders' rails would vanish into the plate in its own colour.
         ui.visuals_mut().widgets.inactive.bg_fill = palette.surface_active;
-        crate::ui::widgets::checkbox(
-            ui,
-            palette,
+        ui.checkbox(
             &mut settings.camera_portrait,
-            &gettext(locale, "Portrait video"),
+            gettext(locale, "Portrait video").as_ref(),
         );
         if !settings.camera_portrait {
             return;
         }
-        crate::ui::widgets::checkbox(
-            ui,
-            palette,
+        ui.checkbox(
             &mut settings.camera_follow_face,
-            &gettext(locale, "Follow my face"),
+            gettext(locale, "Follow my face").as_ref(),
         );
         ui.add(
             egui::Slider::new(&mut settings.camera_zoom, 100..=crate::camera::MAX_ZOOM)
@@ -2043,7 +2041,8 @@ fn group_live(
                     if let Some(kept) = kept {
                         app.call_member_textures.insert(person.id.clone(), kept);
                     }
-                    video_tile(ui, &person.name, texture, image_size(&image), rect);
+                    let uv = cover_uv(image_size(&image), rect.size());
+                    video_tile(ui, &person.name, texture, uv, rect);
                 }
                 None => person_tile(ui, locale, palette, person, rect),
             },
@@ -2056,7 +2055,8 @@ fn group_live(
                     "zapfast-call-local",
                     &image,
                 );
-                video_tile(ui, &you, texture, image_size(&image), rect);
+                let uv = mirrored(cover_uv(image_size(&image), rect.size()));
+                video_tile(ui, &you, texture, uv, rect);
                 if call.muted {
                     muted_badge(ui, palette, rect);
                 }
@@ -2130,12 +2130,12 @@ fn notes_height(call: &CallUpdate) -> f32 {
     lines as f32 * 22.0
 }
 
-/// A member's tile while their camera is on: the picture fills it, cropped
-/// to its shape as WhatsApp's grid does, with their name on a plate in the
-/// corner.
-fn video_tile(ui: &mut egui::Ui, name: &str, texture: egui::TextureId, size: Vec2, rect: Rect) {
+/// A member's tile while their camera is on: the part of the picture `uv`
+/// names fills it, cropped to its shape as WhatsApp's grid does, with their
+/// name on a plate in the corner.
+fn video_tile(ui: &mut egui::Ui, name: &str, texture: egui::TextureId, uv: Rect, rect: Rect) {
     egui::Image::new((texture, rect.size()))
-        .uv(cover_uv(size, rect.size()))
+        .uv(uv)
         .corner_radius(CornerRadius::same(14))
         .paint_at(ui, rect);
     let label = ui
@@ -2159,12 +2159,24 @@ fn video_tile(ui: &mut egui::Ui, name: &str, texture: egui::TextureId, size: Vec
     );
 }
 
+/// The texture coordinates of a picture shown whole.
+const WHOLE_PICTURE: Rect = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+
+/// `uv` with its left and right swapped: our own camera shows us as a mirror
+/// does, so moving to one side moves the picture to that side. Only what we
+/// see turns; the video sent to the others is never mirrored.
+fn mirrored(uv: Rect) -> Rect {
+    Rect::from_min_max(
+        egui::pos2(uv.right(), uv.top()),
+        egui::pos2(uv.left(), uv.bottom()),
+    )
+}
+
 /// The part of a picture of `image` size that covers a tile of `tile` size:
 /// the middle of it, cut down on whichever side is too long.
 fn cover_uv(image: Vec2, tile: Vec2) -> Rect {
-    let full = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     if image.x <= 0.0 || image.y <= 0.0 || tile.x <= 0.0 || tile.y <= 0.0 {
-        return full;
+        return WHOLE_PICTURE;
     }
     let (picture, frame) = (image.x / image.y, tile.x / tile.y);
     if picture > frame {
@@ -2293,22 +2305,15 @@ pub(crate) fn call_texture(
     match kept {
         Some(kept) if std::sync::Arc::ptr_eq(&kept.frame, image) => kept.texture.id(),
         Some(kept) => {
-            // The frame is shared, not copied: a 720p picture is 3.6 MB, and
-            // copying it for every frame of every picture on screen is what
-            // made the app stutter while a call window was up.
-            kept.texture.set(
-                egui::ImageData::from(std::sync::Arc::clone(image)),
-                TextureOptions::LINEAR,
-            );
+            kept.texture
+                .set(std::sync::Arc::clone(image), TextureOptions::LINEAR);
             kept.frame = std::sync::Arc::clone(image);
             kept.texture.id()
         }
         None => {
-            let texture = ui.ctx().load_texture(
-                name,
-                egui::ImageData::from(std::sync::Arc::clone(image)),
-                TextureOptions::LINEAR,
-            );
+            let texture =
+                ui.ctx()
+                    .load_texture(name, std::sync::Arc::clone(image), TextureOptions::LINEAR);
             let id = texture.id();
             *kept = Some(crate::app::CallTexture {
                 texture,

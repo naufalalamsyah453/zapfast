@@ -66,10 +66,10 @@ system font's partial one.
 
 | Platform | System source | How sequences join | Pixels |
 | --- | --- | --- | --- |
-| Linux | fontconfig's `emoji` match, else a scan of the font directories for a colour bitmap face (Noto Color Emoji, Twemoji, JoyPixels...) | harfrust applies GSUB | CBDT PNGs through skrifa |
+| Linux | fontconfig's `emoji` match, whatever its kind, else a scan of the font directories for a colour face (Noto Color Emoji, Twemoji, JoyPixels...), bitmap faces before COLR ones | harfrust applies GSUB | CBDT PNGs through skrifa, or COLR paint graphs through vello_cpu |
 | macOS | `/System/Library/Fonts/Apple Color Emoji.ttc`, memory-mapped | harfrust applies AAT `morx` (PR #279) | sbix PNGs through skrifa |
 | Windows | Segoe UI Emoji through DirectWrite (PR #229) | DirectWrite | Direct2D into a WIC bitmap (COLR) |
-| All | the app's bundled font | harfrust | CBDT through skrifa |
+| All | the app's bundled font | harfrust | CBDT through skrifa, or COLR through vello_cpu |
 
 Linux and macOS share one pure-Rust path: shape the cluster with harfrust,
 require exactly one advancing glyph (zero-advance layer glyphs are allowed:
@@ -95,9 +95,23 @@ mirrored), which skrifa does not read. And CoreText draws every Apple
 picture an eighth of an em below the position its data give, so the
 pictures are framed that way too.
 
-Windows keeps DirectWrite: Segoe UI Emoji is COLR outlines, which a
-pure-Rust painter could only draw by carrying a vector rasterizer with
-gradients. The drawing and the "is it one picture" test are PR #229's,
+COLR fonts (Fedora's Noto-COLRv1, Fluent Emoji, Segoe UI Emoji installed
+on Linux) take the same path, with the cell's glyphs drawn by vello_cpu
+instead of composited from strikes (fastframe issue #81). vello_cpu walks each
+glyph's paint graph with skrifa's `ColorPainter`, v0 layers and v1
+gradients alike, sweep gradients included; it is what epaint 0.38 draws
+COLR glyphs with, and epaint depends on it whatever its features, so the
+apps already compile it. tiny-skia was the other candidate: the apps
+compile 0.11 through resvg, which has no sweep gradients, and 0.12 would
+be a second copy. A font with colour bitmaps is drawn from them even if it
+also has COLR. fontconfig's answer is taken whatever its kind, since it is
+the desktop's choice; the directory scan, used only without one, prefers a
+bitmap face, so a machine that drew a CBDT font before still does. A layer
+in the text's colour (palette index 0xFFFF) is drawn black, as a picture
+has no text colour.
+
+Windows keeps DirectWrite: it is the system's own drawing of Segoe UI
+Emoji, and needs no font file read. The drawing and the "is it one picture" test are PR #229's,
 including Windows 11's families built from overlapping part glyphs, and its
 lesson that the COM factories must never be released. Segoe has no country
 flags, so they come from the bundled font.
@@ -166,7 +180,7 @@ not route through that code kept the monochrome face.
 
 Colour glyphs inside epaint's text renderer would be the natural home, but
 that is an egui change that may never be accepted upstream, and fastframe
-does not patch egui. An egui [`Plugin`](https://docs.rs/egui/0.36/egui/trait.Plugin.html)
+does not patch egui. An egui [`Plugin`](https://docs.rs/egui/0.38/egui/trait.Plugin.html)
 reaches every text without it: `Plugin::output_hook` sees the frame's
 `FullOutput` after every widget has painted and before the backend
 tessellates it.
@@ -245,7 +259,17 @@ pictures therefore match side by side.
 
 A picture that is not drawn yet keeps the monochrome glyph for that frame
 and is queued to the worker, which asks for a repaint; a cluster no font
-draws keeps it for good. Textures uploaded inside the hook would reach the
+draws keeps it for good.
+
+A country flag no font draws (on Windows without a bundled font, since
+Segoe UI Emoji has none) is the exception: its glyphs are hidden and its two
+letters (🇳🇱 as NL) are laid out in the text's own section format, without
+its background and lines, and appended as a text shape centred on the
+emoji's room and on the text's baseline, shrunk when they are wider than
+the room. That is how browsers on Windows show a flag, where the monochrome
+glyph would show its first letter alone in the emoji face. The letters are
+laid out inside the hook, so a glyph new to the font atlas reaches the
+backend with the next frame's upload; the hook asks for that frame. Textures uploaded inside the hook would reach the
 backend a frame late (egui has already taken the frame's texture delta), so
 the hook moves the new delta into `FullOutput::textures_delta` itself.
 
