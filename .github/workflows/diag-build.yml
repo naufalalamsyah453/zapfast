@@ -16,7 +16,7 @@ jobs:
       - name: Package and push
         shell: pwsh
         run: |
-          $sha = "$(git rev-parse --short=7 HEAD~1)"
+          $sha = "665d533"
           $name = "zapfast-combined-$sha-x86_64-windows"
           New-Item -ItemType Directory -Force "dist\$name", out | Out-Null
           Copy-Item target\x86_64-pc-windows-msvc\release\zapfast.exe, README.md, LICENSE, `
