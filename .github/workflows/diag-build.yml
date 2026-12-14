@@ -1,0 +1,30 @@
+name: Diag build
+on:
+  push:
+    branches: ["diag/build"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      - name: Package and push
+        shell: pwsh
+        run: |
+          $sha = "$(git rev-parse --short=7 HEAD~1)"
+          $name = "zapfast-combined-$sha-x86_64-windows"
+          New-Item -ItemType Directory -Force "dist\$name", out | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\zapfast.exe, README.md, LICENSE, `
+            THIRD-PARTY-NOTICES.md "dist\$name\"
+          Compress-Archive -Path "dist\$name" -DestinationPath "out\$name.zip"
+          $hash = (Get-FileHash "out\$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File "out\$name.zip.sha256" -Encoding ascii
+          Set-Location out
+          git init -q -b diag/zip; git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm build
+          git push -f "https://x-access-token:${{ github.token }}@github.com/$env:GITHUB_REPOSITORY" diag/zip
