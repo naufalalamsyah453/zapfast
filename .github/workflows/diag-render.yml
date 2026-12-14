@@ -1,0 +1,50 @@
+name: Diag render
+on:
+  push:
+    branches: ["diag/render"]
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: diag-test
+          cache-on-failure: true
+      - name: Test and screenshot
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          rustup component add rustfmt clippy
+          function Run($name, $cmd) {
+            "== $name" | Out-File out\result.txt -Append
+            cmd /c "$cmd > out\last.log 2>&1"
+            "exit $LASTEXITCODE" | Out-File out\result.txt -Append
+            if ($LASTEXITCODE -ne 0) { Get-Content out\last.log -Tail 80 | Out-File out\result.txt -Append }
+            else { Select-String "test result" out\last.log | ForEach-Object Line | Out-File out\result.txt -Append }
+          }
+          Run "fmt" "cargo fmt --all --check"
+          Run "clippy" "cargo clippy --locked --all-targets --all-features -- -D warnings"
+          Run "tests" "cargo test --locked --all-targets --all-features"
+          Run "demo build" "cargo build --locked --features demo"
+          gh release download --repo pal1000/mesa-dist-win --pattern "mesa3d-*-release-msvc.7z" --dir mesa
+          7z x (Get-ChildItem mesa\*.7z).FullName -omesa\x | Out-Null
+          Copy-Item mesa\x\x64\*.dll target\debug\
+          foreach ($page in "chat", "chat,picker", "updates-video", "camera") {
+            $name = $page.Replace(",", "-")
+            $p = Start-Process target\debug\zapfast.exe -PassThru -NoNewWindow `
+              -ArgumentList "--demo-shot", "out\$name.png", "--demo-page", "`"$page`"", "--demo-size", "1100x720", "--demo-shot-delay", "8000"
+            if (-not $p.WaitForExit(180000)) { $p.Kill() }
+          }
+          Remove-Item out\last.log
+          Set-Location out
+          git init -q -b diag/shots; git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm results
+          git push -f "https://x-access-token:${{ github.token }}@github.com/$env:GITHUB_REPOSITORY" diag/shots
